@@ -3,7 +3,7 @@
 Tilt-maze speedrun under glass. https://maze.tz.mt. MIT.
 
 ## Play
-START, then tilt: cursor, touch drag or arrow keys. `R` restarts. Reach the highlighted pocket. Time is physics ticks / 240 s; a hidden tab pauses. After the goal, submit a name for the top 10 and watch any run (▶; Escape or ✕ to leave).
+START, then tilt: phone gyroscope on mobile (default, switchable to touch in ☰), cursor, touch drag or arrow keys. `R` restarts. Reach the highlighted pocket. Time is physics ticks / 240 s; a hidden tab pauses. After the goal, submit a name for the top 10 and watch any run (▶; Escape or ✕ to leave).
 
 ## Test
 Node 22.13+ (the API test uses `node:sqlite`):

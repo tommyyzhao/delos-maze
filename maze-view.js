@@ -8,19 +8,59 @@ async function loadMazeRenderer(options) {
 }
 
 const GOAL_FADE_TICKS = 600; // the GOAL callout fades 2.5 s of play (or replay) after the first non-zero tilt
+const GYRO_MAX_SIN = Math.sin(25 * Math.PI / 180); // ~25 deg phone tilt maps to full 30 deg board tilt
+const GYRO_DEAD = 0.05; // ~1.25 deg deadzone to prevent hand-tremor drift
+
+function screenAngle() {
+  const angle = window.screen?.orientation?.angle ?? window.orientation ?? 0;
+  return Number.isFinite(angle) ? ((Math.round(angle / 90) * 90) % 360 + 360) % 360 : 0;
+}
+
+function gravityVector(beta, gamma) {
+  if (!Number.isFinite(beta) || !Number.isFinite(gamma)) return null;
+  const b = beta * Math.PI / 180, g = gamma * Math.PI / 180;
+  const cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+  const px = sg * cb, py = sb, pz = cg * cb; // portrait screen gravity: +x right, +y down, +z into screen
+  const angle = screenAngle();
+  if (angle === 90) return { x: py, y: -px, z: pz };
+  if (angle === 180) return { x: -px, y: -py, z: pz };
+  if (angle === 270) return { x: -py, y: px, z: pz };
+  return { x: px, y: py, z: pz };
+}
+
+function gyroTilt(current, zero) {
+  let x = current.x, y = current.y;
+  if (zero) {
+    const denom = 1 + zero.z;
+    if (denom > 1e-4) {
+      const k = 1 / denom;
+      x = (1 - k * zero.x * zero.x) * current.x - k * zero.x * zero.y * current.y - zero.x * current.z;
+      y = -k * zero.x * zero.y * current.x + (1 - k * zero.y * zero.y) * current.y - zero.y * current.z;
+    } else { x = -current.x; y = current.y; }
+  }
+  const rx = x / GYRO_MAX_SIN, ry = y / GYRO_MAX_SIN, mag = Math.hypot(rx, ry);
+  if (!Number.isFinite(mag) || mag <= GYRO_DEAD) return { x: 0, y: 0 };
+  const scaled = Math.min(1, (mag - GYRO_DEAD) / (1 - GYRO_DEAD));
+  return { x: rx / mag * scaled, y: ry / mag * scaled };
+}
 
 // Modes: ready (board level and still, START shown, no physics) -> playing -> won; watching plays a stored replay, then ended.
 // ponytail: maze time is simulated play time (ticks * DT): excludes a hidden tab, restarts on R / reset().
 // Every playing tick feeds step() the quantised board-space tilt and records that same value: the live run IS its replay.
-export function createMazeView({ onWin, onWatchEnd, makeRenderer = loadMazeRenderer, test = false }) {
+export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRenderer = loadMazeRenderer, test = false }) {
   const $ = id => document.getElementById(`maze-${id}`);
   const canvas = $('canvas'), status = $('status'), retry = $('retry'), start = $('start'), stop = $('stop'), goal = $('goal-label');
   const timeEl = $('time'), who = $('who'), pad = $('pad'), dot = $('pad-dot');
   const listeners = [], held = new Set();
   const recorder = new Recorder();
+  const gyroAvailable = typeof window.DeviceOrientationEvent !== 'undefined';
+  const gyroSupported = gyroAvailable && matchMedia('(pointer: coarse)').matches;
   let geometry, state, renderer, frame = 0, last = 0, elapsed = 0, ticks = 0, failed = false, disposed = false, request = 0, tilt = { x: 0, y: 0 };
   let mode = 'ready', replay = null, fed = null, timeScale = 1, padText = '', timeText = '', firstInput = -1;
   let pointer = null, touchId = null;
+  let gyroEnabled = gyroAvailable ? (typeof gyro === 'boolean' ? gyro : gyroSupported) : false;
+  let gyroPermission = !gyroAvailable ? 'denied' : typeof window.DeviceOrientationEvent.requestPermission === 'function' ? 'unknown' : 'granted';
+  let gyroListening = false, gyroActive = false, gyroPending = false, gyroZero = null, gyroRaw = null;
   function listen(node, type, fn, options) { node.addEventListener(type, fn, options); listeners.push(() => node.removeEventListener(type, fn, options)); }
   function select({ x, y }) {
     const length = Math.hypot(x, y), divisor = Math.max(1, length);
@@ -34,8 +74,38 @@ export function createMazeView({ onWin, onWatchEnd, makeRenderer = loadMazeRende
   function showTime() { const text = formatMs(ticksToMs(ticks)); if (text !== timeText) { timeText = text; timeEl.textContent = text; } }
   const fade = on => goal.setAttribute('data-fade', String(on));
   function forgetPointer() { const id = touchId; pointer = null; touchId = null; if (id !== null && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id); }
-  function clearInput() { forgetPointer(); held.clear(); select({ x: 0, y: 0 }); }
-  function stopLoop() { cancelAnimationFrame(frame); frame = 0; last = 0; elapsed = 0; clearInput(); }
+  function onOrientation(event) {
+    if (!gyroEnabled || failed || mode !== 'playing') return;
+    const g = gravityVector(event.beta, event.gamma);
+    if (!g) return;
+    gyroRaw = g;
+    if (!gyroZero) gyroZero = g;
+    if (!gyroActive) { gyroActive = true; forgetPointer(); }
+  }
+  function attachGyro() {
+    if (gyroListening || disposed || !gyroAvailable) return;
+    gyroListening = true;
+    window.addEventListener('deviceorientation', onOrientation);
+  }
+  function detachGyro() {
+    if (!gyroListening) return;
+    gyroListening = false;
+    window.removeEventListener('deviceorientation', onOrientation);
+  }
+  function requestGyroPermission() {
+    if (!gyroAvailable) { gyroPermission = 'denied'; return Promise.resolve('denied'); }
+    const req = window.DeviceOrientationEvent.requestPermission;
+    if (typeof req !== 'function' || gyroPermission === 'granted') { gyroPermission = 'granted'; return Promise.resolve('granted'); }
+    try {
+      return Promise.resolve(req.call(window.DeviceOrientationEvent)).then(
+        res => (gyroPermission = res === 'granted' ? 'granted' : 'denied'),
+        () => (gyroPermission = 'denied')
+      );
+    } catch { gyroPermission = 'denied'; return Promise.resolve('denied'); }
+  }
+  function clearGyro() { gyroZero = null; gyroRaw = null; gyroActive = false; }
+  function clearInput() { forgetPointer(); held.clear(); clearGyro(); select({ x: 0, y: 0 }); }
+  function stopLoop() { cancelAnimationFrame(frame); frame = 0; last = 0; elapsed = 0; detachGyro(); clearInput(); }
   function draw() { renderer.render(state); }
   function fail(error) { failed = true; stopLoop(); start.hidden = true; stop.hidden = true; status.textContent = `Failed: ${error.message || error}`; retry.hidden = false; }
   function nextFed() {
@@ -46,7 +116,10 @@ export function createMazeView({ onWin, onWatchEnd, makeRenderer = loadMazeRende
   function tick(time) {
     frame = 0; if (disposed || failed || document.hidden || !state || (mode !== 'playing' && mode !== 'watching')) return;
     try {
-      if (mode === 'playing' && !fed && !held.size && pointer) select(renderer.project(pointer.x, pointer.y));
+      if (mode === 'playing' && !fed && !held.size) {
+        if (gyroEnabled && gyroActive && gyroRaw) select(gyroTilt(gyroRaw, gyroZero));
+        else if (pointer) select(renderer.project(pointer.x, pointer.y));
+      }
       if (last) elapsed += Math.min((time - last) / 1000, DT * 16) * timeScale;
       last = time;
       const budget = 16 * timeScale; let count = 0;
@@ -71,7 +144,12 @@ export function createMazeView({ onWin, onWatchEnd, makeRenderer = loadMazeRende
       showTime(); draw(); frame = requestAnimationFrame(tick);
     } catch (error) { fail(error); }
   }
-  function resume() { if (!disposed && !failed && !document.hidden && state && (mode === 'playing' || mode === 'watching') && !frame) { last = 0; elapsed = 0; frame = requestAnimationFrame(tick); } }
+  function resume() {
+    if (!disposed && !failed && !document.hidden && state && (mode === 'playing' || mode === 'watching') && !frame) {
+      if (mode === 'playing' && gyroEnabled && gyroPermission === 'granted') { gyroZero = null; attachGyro(); }
+      last = 0; elapsed = 0; frame = requestAnimationFrame(tick);
+    }
+  }
   function toReady() { // pre-start: level, still, START and the GOAL callout shown; no tick, no timer
     stopLoop(); mode = 'ready'; replay = null; fed = null; state = createState(geometry); ticks = 0; recorder.reset(); renderer.reset(); firstInput = -1;
     retry.hidden = true; start.hidden = false; start.disabled = false; start.textContent = 'START'; stop.hidden = true; timeEl.hidden = true; who.hidden = true; pad.hidden = true;
@@ -91,10 +169,44 @@ export function createMazeView({ onWin, onWatchEnd, makeRenderer = loadMazeRende
       renderer = created; geometry = parsed; failed = false; toReady();
     } catch (error) { if (!disposed && current === request) { renderer?.dispose(); renderer = null; fail(error); } }
   }
-  function begin() {
-    if (mode !== 'ready' || failed || !renderer || !state) return;
-    mode = 'playing'; ticks = 0; recorder.reset(); start.hidden = true; timeEl.hidden = false; showTime();
+  function startPlaying() {
+    if (disposed || mode !== 'ready' || failed || !renderer || !state) return;
+    mode = 'playing'; ticks = 0; recorder.reset(); start.hidden = true; start.disabled = false; timeEl.hidden = false; showTime();
+    clearGyro(); if (gyroEnabled && gyroPermission === 'granted') attachGyro();
     status.textContent = 'Started'; canvas.focus(); resume();
+  }
+  function begin() {
+    if (mode !== 'ready' || failed || !renderer || !state || gyroPending) return;
+    if (gyroEnabled && gyroAvailable && typeof window.DeviceOrientationEvent.requestPermission === 'function' && gyroPermission === 'unknown') {
+      gyroPending = true; start.disabled = true;
+      const current = request;
+      requestGyroPermission().then(result => {
+        gyroPending = false;
+        if (disposed || current !== request || mode !== 'ready' || failed) return;
+        if (result !== 'granted') { gyroEnabled = false; onGyroChange?.(false); }
+        startPlaying();
+      });
+      return;
+    }
+    startPlaying();
+  }
+  function setGyro(enabled) {
+    if (!enabled || !gyroAvailable) {
+      gyroEnabled = false; detachGyro(); clearGyro();
+      if (!held.size && !pointer) select({ x: 0, y: 0 });
+      onGyroChange?.(false); return Promise.resolve(false);
+    }
+    if (typeof window.DeviceOrientationEvent.requestPermission === 'function' && gyroPermission !== 'granted') {
+      return requestGyroPermission().then(result => {
+        const ok = !disposed && result === 'granted';
+        gyroEnabled = ok;
+        if (ok && mode === 'playing') { forgetPointer(); clearGyro(); attachGyro(); }
+        onGyroChange?.(ok); return ok;
+      });
+    }
+    gyroEnabled = true;
+    if (mode === 'playing') { forgetPointer(); clearGyro(); attachGyro(); }
+    onGyroChange?.(true); return Promise.resolve(true);
   }
   function watch(run, name = '') {
     if (failed || !renderer || !run || !(run.ticks > 0)) return false;
@@ -121,13 +233,14 @@ export function createMazeView({ onWin, onWatchEnd, makeRenderer = loadMazeRende
   listen(document, 'keyup', event => { if (held.delete(event.key)) keys(); });
   listen(canvas, 'pointerdown', event => {
     if (event.pointerType !== 'touch' || !event.isPrimary || touchId !== null || failed || mode !== 'playing' || !renderer) return;
+    if (gyroEnabled && gyroActive) return;
     if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
     touchId = event.pointerId; pointer = { id: event.pointerId, type: 'touch', x: event.clientX, y: event.clientY };
     canvas.setPointerCapture(event.pointerId);
   });
   listen(canvas, 'pointermove', event => {
     if (!event.isPrimary || failed || mode !== 'playing' || !renderer || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
-    if (event.pointerType === 'touch' && touchId !== event.pointerId) return;
+    if (event.pointerType === 'touch' && ((gyroEnabled && gyroActive) || touchId !== event.pointerId)) return;
     if (touchId !== null && touchId !== event.pointerId) return;
     pointer = { id: event.pointerId, type: event.pointerType, x: event.clientX, y: event.clientY };
   });
@@ -136,6 +249,9 @@ export function createMazeView({ onWin, onWatchEnd, makeRenderer = loadMazeRende
     if (touchId === event.pointerId) touchId = null;
     if (pointer && pointer.id === event.pointerId && (pointer.type === 'touch' || type !== 'pointerup')) { forgetPointer(); if (!held.size) select({ x: 0, y: 0 }); }
   });
+  const onScreenOrientation = () => { if (gyroEnabled && mode === 'playing') gyroZero = null; };
+  listen(window, 'orientationchange', onScreenOrientation);
+  if (window.screen?.orientation?.addEventListener) listen(window.screen.orientation, 'change', onScreenOrientation);
   listen(window, 'blur', clearInput);
   listen(document, 'visibilitychange', () => { if (document.hidden) stopLoop(); else resume(); }); // a hidden tab pauses
   listen(window, 'pagehide', stopLoop); listen(window, 'pageshow', resume);
@@ -143,9 +259,10 @@ export function createMazeView({ onWin, onWatchEnd, makeRenderer = loadMazeRende
   listen(window, 'resize', redraw);
   listen(matchMedia('(forced-colors: active)'), 'change', redraw);
   load();
-  const api = { redraw, reset, watch,
+  const api = { redraw, reset, watch, setGyro, recalibrate() { gyroZero = gyroRaw; },
     dispose() { if (disposed) return; disposed = true; request++; stopLoop(); renderer?.dispose(); renderer = null; for (const remove of listeners) remove(); } };
-  Object.defineProperties(api, { mode: { get() { return mode; }, enumerable: true }, ticks: { get() { return ticks; }, enumerable: true } });
+  Object.defineProperties(api, { mode: { get() { return mode; }, enumerable: true }, ticks: { get() { return ticks; }, enumerable: true },
+    gyro: { get() { return gyroEnabled; }, enumerable: true }, gyroSupported: { get() { return gyroSupported; }, enumerable: true } });
   // ?test hooks (never on by default): feed [ticks, qx, qy] holds through the real quantise -> record -> step path; speed up the clock.
   if (test) Object.defineProperties(api, { // not Object.assign: it would evaluate the getters once
     feed: { value(holds) { fed = { holds, i: 0, left: 0, q: [0, 0] }; } },

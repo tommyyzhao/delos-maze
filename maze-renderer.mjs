@@ -84,14 +84,27 @@ export function createMazeRenderer({ canvas, geometry: g, goalLabel, onContextLo
     const base = new THREE.Mesh(planarGrain(cylinder(DIMENSIONS.baseDepth)), floorMaterial); base.position.z = -DIMENSIONS.baseDepth / 2; base.receiveShadow = true; base.castShadow = true; board.add(base);
     const wallsGeometry = planarGrain(own(createWallGeometry(g)));
     const walls = new THREE.Mesh(wallsGeometry, wallMaterial); walls.castShadow = walls.receiveShadow = true; board.add(walls);
-    const steelMaterial = own(new THREE.MeshStandardMaterial({ color: 0xe1e5e8, metalness: 1, roughness: .105, envMapIntensity: 1.35 }));
-    const ball = new THREE.Mesh(own(new THREE.SphereGeometry(ballRadius, 32, 20)), steelMaterial); ball.castShadow = true; board.add(ball);
+    const ballVisualRadius = ballRadius * 1.12;
+    const ballMaterial = own(new THREE.MeshPhysicalMaterial({ color: 0xe61c24, emissive: 0x52070a, metalness: .12, roughness: .14, clearcoat: 1, clearcoatRoughness: .06, envMapIntensity: 1.25 }));
+    const ball = new THREE.Mesh(own(new THREE.SphereGeometry(ballVisualRadius, 32, 20)), ballMaterial); ball.castShadow = true; board.add(ball);
+    const ballRimMaterial = own(new THREE.MeshBasicMaterial({ color: 0x1a0808, side: THREE.BackSide }));
+    ball.add(new THREE.Mesh(own(new THREE.SphereGeometry(ballVisualRadius * 1.18, 24, 16)), ballRimMaterial));
     const shadowCanvas = document.createElement('canvas'); shadowCanvas.width = shadowCanvas.height = 64;
     const shadowCtx = shadowCanvas.getContext('2d'), gradient = shadowCtx.createRadialGradient(32, 32, 2, 32, 32, 32);
-    gradient.addColorStop(0, 'rgba(20,12,5,.65)'); gradient.addColorStop(.45, 'rgba(20,12,5,.28)'); gradient.addColorStop(1, 'rgba(20,12,5,0)');
+    gradient.addColorStop(0, 'rgba(20,12,5,.78)'); gradient.addColorStop(.45, 'rgba(20,12,5,.34)'); gradient.addColorStop(1, 'rgba(20,12,5,0)');
     shadowCtx.fillStyle = gradient; shadowCtx.fillRect(0, 0, 64, 64);
     const contactMaterial = own(new THREE.MeshBasicMaterial({ map: own(new THREE.CanvasTexture(shadowCanvas)), transparent: true, depthWrite: false }));
-    const contact = new THREE.Mesh(own(new THREE.PlaneGeometry(ballRadius * 3.5, ballRadius * 3.5)), contactMaterial); contact.position.z = .025; board.add(contact);
+    const contact = new THREE.Mesh(own(new THREE.PlaneGeometry(ballRadius * 3.8, ballRadius * 3.8)), contactMaterial); contact.position.z = .025; board.add(contact);
+    const haloCanvas = document.createElement('canvas'); haloCanvas.width = haloCanvas.height = 128;
+    const haloCtx = haloCanvas.getContext('2d');
+    const haloGlow = haloCtx.createRadialGradient(64, 64, 32, 64, 64, 62);
+    haloGlow.addColorStop(0, 'rgba(255,45,45,0)'); haloGlow.addColorStop(.18, 'rgba(255,45,45,.42)'); haloGlow.addColorStop(1, 'rgba(255,45,45,0)');
+    haloCtx.fillStyle = haloGlow; haloCtx.fillRect(0, 0, 128, 128);
+    haloCtx.beginPath(); haloCtx.arc(64, 64, 38, 0, Math.PI * 2); haloCtx.lineWidth = 6; haloCtx.strokeStyle = 'rgba(20,8,8,.55)'; haloCtx.stroke();
+    haloCtx.beginPath(); haloCtx.arc(64, 64, 38, 0, Math.PI * 2); haloCtx.lineWidth = 3; haloCtx.strokeStyle = 'rgba(255,255,255,.92)'; haloCtx.stroke();
+    const haloTexture = own(new THREE.CanvasTexture(haloCanvas)); haloTexture.colorSpace = THREE.SRGBColorSpace;
+    const haloMaterial = own(new THREE.MeshBasicMaterial({ map: haloTexture, transparent: true, depthWrite: false, depthTest: false, toneMapped: false }));
+    const halo = new THREE.Mesh(own(new THREE.PlaneGeometry(ballRadius * 5.2, ballRadius * 5.2)), haloMaterial); halo.renderOrder = 10; board.add(halo);
     const goalMaterial = own(new THREE.MeshBasicMaterial({ color: 0x27b5aa }));
     const goal = new THREE.Mesh(own(new THREE.CircleGeometry(1, 48)), goalMaterial);
     const shape = goalHighlight();
@@ -140,9 +153,11 @@ export function createMazeRenderer({ canvas, geometry: g, goalLabel, onContextLo
       renderer.setClearColor(forced ? 0x161616 : light ? 0xe5e1d9 : 0x11181d, 0);
       floorMaterial.map = forced ? null : grain; wallMaterial.map = forced ? null : grain;
       floorMaterial.color.setHex(forced ? 0xffffff : 0xfff2dc); wallMaterial.color.setHex(forced ? 0x202020 : 0xe7cba1);
-      steelMaterial.color.setHex(forced ? 0xffd900 : 0xe1e5e8); steelMaterial.metalness = forced ? 0 : 1;
+      ballMaterial.color.setHex(forced ? 0xffd900 : 0xe61c24); ballMaterial.emissive.setHex(forced ? 0x000000 : 0x52070a);
+      ballMaterial.metalness = forced ? 0 : .12; ballMaterial.clearcoat = forced ? 0 : 1;
+      ballRimMaterial.color.setHex(forced ? 0x000000 : 0x1a0808); halo.visible = !forced;
       goalMaterial.color.setHex(forced ? 0x0069ff : 0x27b5aa); glass.visible = glassLip.visible = !forced; edgeMaterial.color.setHex(forced ? 0xffffff : 0xc0d3cf);
-      for (const material of [floorMaterial, wallMaterial, steelMaterial]) material.needsUpdate = true;
+      for (const material of [floorMaterial, wallMaterial, ballMaterial]) material.needsUpdate = true;
     }
     function render(state) {
       if (disposed || lost) return;
@@ -150,10 +165,11 @@ export function createMazeRenderer({ canvas, geometry: g, goalLabel, onContextLo
       const dpr = Math.min(window.devicePixelRatio || 1, matchMedia('(max-width: 600px)').matches ? 1.5 : 2);
       if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) { renderer.setPixelRatio(dpr); renderer.setSize(width, height, false); }
       appearance(); board.quaternion.fromArray(state.orientation); board.updateMatrixWorld(true);
-      point.copy(local(state)); point.z = ballRadius;
+      point.copy(local(state)); point.z = ballVisualRadius;
       if (previous) { delta.subVectors(point, previous); delta.z = 0; const distance = delta.length(); if (distance && distance < radius) { axis.set(-delta.y, delta.x, 0).normalize(); roll.setFromAxisAngle(axis, distance / ballRadius); ball.quaternion.premultiply(roll); } }
       else ball.quaternion.identity();
       previous = point.clone(); ball.position.copy(point); contact.position.x = point.x; contact.position.y = point.y;
+      halo.position.copy(point);
       target.set(0, 0, 0);
       const distance = radius * 1.16 / Math.tan(THREE.MathUtils.degToRad(18));
       offset.set(0, 0, distance); // directly overhead: tilt looks the same in every direction

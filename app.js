@@ -3,7 +3,7 @@ import { PHYSICS_VERSION, encodeReplay, decodeReplay, toBase64, formatMs } from 
 
 const $ = id => document.getElementById(`maze-${id}`);
 const test = new URLSearchParams(location.search).has('test');
-const keys = { best: 'delos-maze-best-v1', name: 'delos-maze-name', theme: 'delos-maze-theme' };
+const keys = { best: 'delos-maze-best-v1', name: 'delos-maze-name', theme: 'delos-maze-theme', controls: 'delos-maze-controls' };
 const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* in-session play still works */ } };
 const dialog = $('end'), input = $('name'), form = $('form'), submit = $('submit'), note = $('note'), list = $('board');
@@ -53,7 +53,11 @@ async function watchStored(name, button) {
     note.textContent = ''; startWatch(replay, name, button);
   } catch { note.textContent = 'Replay unavailable'; }
 }
+const savedControls = read(keys.controls);
+const controls = $('controls');
 const view = createMazeView({ test, makeRenderer: test ? window.__makeRenderer : undefined, // ?test only: lets tests inject a renderer
+  gyro: savedControls === 'touch' ? false : savedControls === 'gyro' ? true : undefined,
+  onGyroChange(enabled) { if (controls) controls.value = enabled ? 'gyro' : 'touch'; },
   onWin(run) {
     mine = run; epoch++; shownName = '';
     const old = Number(read(keys.best)), best = old > 0 && old < run.ms; if (!best) write(keys.best, String(run.ms));
@@ -88,6 +92,13 @@ form.addEventListener('submit', async event => {
 const menu = $('menu'), theme = $('theme');
 theme.value = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 theme.addEventListener('change', () => { document.documentElement.dataset.theme = theme.value === 'light' ? 'light' : 'dark'; write(keys.theme, document.documentElement.dataset.theme); view.redraw(); });
+if (controls && view.gyroSupported) {
+  controls.hidden = false; controls.value = view.gyro ? 'gyro' : 'touch';
+  controls.addEventListener('change', () => {
+    const wantGyro = controls.value === 'gyro';
+    view.setGyro(wantGyro).then(enabled => { controls.value = enabled ? 'gyro' : 'touch'; if (enabled === wantGyro) write(keys.controls, enabled ? 'gyro' : 'touch'); });
+  });
+}
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
 document.addEventListener('click', event => { if (!menu.contains(event.target)) menu.open = false; });
 if (test) window.__maze = view;

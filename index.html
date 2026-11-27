@@ -13,7 +13,7 @@
 <body>
 <header class="topbar">
   <span class="logo">DELOS</span>
-  <details id="maze-menu" class="maze-menu"><summary aria-label="Menu">☰</summary><div class="maze-menu-content"><select id="maze-theme" aria-label="Theme"><option value="dark">Dark</option><option value="light">Light</option></select><a href="https://github.com/tommyyzhao/delos-maze">Source</a></div></details>
+  <details id="maze-menu" class="maze-menu"><summary aria-label="Menu">☰</summary><div class="maze-menu-content"><select id="maze-theme" aria-label="Theme"><option value="dark">Dark</option><option value="light">Light</option></select><select id="maze-controls" aria-label="Controls" hidden><option value="gyro">Gyroscope</option><option value="touch">Touch</option></select><a href="https://github.com/tommyyzhao/delos-maze">Source</a></div></details>
 </header>
 <main class="maze-stage">
   <div class="maze-surface">
@@ -26,7 +26,7 @@
     <button id="maze-retry" class="maze-start" type="button" hidden>Failed to load. Retry</button>
   </div>
 </main>
-<p id="maze-help" class="sr-only">Cursor or drag to tilt, arrow keys also work. R restarts.</p>
+<p id="maze-help" class="sr-only">Tilt your device on mobile, or use cursor, drag, or arrow keys. R restarts.</p>
 <p id="maze-status" class="sr-only" role="status"></p>
 <dialog id="maze-end" class="maze-end" aria-label="Result" tabindex="-1">
   <div class="maze-panel">
