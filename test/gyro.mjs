@@ -9,7 +9,7 @@ import { fields, hex } from './probe.mjs';
 
 const g = mazeGeometry();
 const flush = () => new Promise(r => setImmediate(r));
-const ids = ['canvas', 'goal-label', 'status', 'retry', 'start', 'stop', 'rezero', 'time', 'who', 'pad', 'pad-dot'];
+const ids = ['canvas', 'goal-label', 'status', 'retry', 'start', 'start-note', 'stop', 'rezero', 'time', 'who', 'pad', 'pad-dot'];
 
 function makeNode() {
   return {
@@ -86,6 +86,33 @@ async function setup({ coarse = true, hasGyro = true, requestPermission, angle =
   assert.equal(noSensor.view.gyroSupported, false);
   assert.equal(noSensor.view.gyro, false);
   noSensor.view.dispose();
+}
+
+// 1b. Pre-start gyro hint: visible to mobile gyro users, hidden on desktop / touch mode / while playing
+{
+  const h = await setup({ coarse: true, hasGyro: true });
+  const note = h.nodes.get('maze-start-note');
+  assert.equal(note.hidden, false, 'note shown pre-start on mobile gyro');
+  h.start();
+  assert.equal(note.hidden, true, 'note hidden once playing');
+  h.view.reset();
+  assert.equal(note.hidden, false, 'note returns on reset to ready');
+  await h.view.setGyro(false);
+  assert.equal(note.hidden, true, 'note hidden in touch mode');
+  await h.view.setGyro(true);
+  assert.equal(note.hidden, false, 'note returns when gyro re-enabled');
+  h.view.dispose();
+
+  const desktop = await setup({ coarse: false, hasGyro: true });
+  assert.equal(desktop.nodes.get('maze-start-note').hidden, true, 'note hidden pre-start on desktop');
+  desktop.start();
+  assert.equal(desktop.nodes.get('maze-start-note').hidden, true, 'note stays hidden during play on desktop');
+  desktop.view.dispose();
+
+  const denied = await setup({ coarse: true, hasGyro: true, requestPermission: () => Promise.resolve('denied') });
+  denied.start(); await flush();
+  assert.equal(denied.nodes.get('maze-start-note').hidden, true, 'note hidden after iOS denial falls back to touch');
+  denied.view.dispose();
 }
 
 // 2. Android-style (no requestPermission): starts synchronously, calibrates at flat AND 40° handheld posture

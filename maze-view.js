@@ -49,7 +49,7 @@ function gyroTilt(current, zero) {
 // Every playing tick feeds step() the quantised board-space tilt and records that same value: the live run IS its replay.
 export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRenderer = loadMazeRenderer, test = false }) {
   const $ = id => document.getElementById(`maze-${id}`);
-  const canvas = $('canvas'), status = $('status'), retry = $('retry'), start = $('start'), stop = $('stop'), rezero = $('rezero'), goal = $('goal-label');
+  const canvas = $('canvas'), status = $('status'), retry = $('retry'), start = $('start'), stop = $('stop'), rezero = $('rezero'), goal = $('goal-label'), startNote = $('start-note');
   const timeEl = $('time'), who = $('who'), pad = $('pad'), dot = $('pad-dot');
   const listeners = [], held = new Set();
   const recorder = new Recorder();
@@ -105,6 +105,8 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
   }
   function clearGyro() { gyroZero = null; gyroRaw = null; gyroActive = false; }
   function syncRezero() { if (rezero) rezero.hidden = !(mode === 'playing' && gyroEnabled && !failed); }
+  // Pre-start gyro hint: only when gyro steering applies (mobile + device motion); CSS keeps it off desktop viewports.
+  function syncStartNote() { if (startNote) startNote.hidden = !(mode === 'ready' && !failed && gyroSupported && gyroEnabled); }
   function recalibrate() {
     if (!gyroEnabled || failed || mode !== 'playing') return;
     gyroZero = gyroRaw ? { ...gyroRaw } : null;
@@ -114,7 +116,7 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
   function clearInput() { forgetPointer(); held.clear(); clearGyro(); select({ x: 0, y: 0 }); }
   function stopLoop() { cancelAnimationFrame(frame); frame = 0; last = 0; elapsed = 0; detachGyro(); clearInput(); }
   function draw() { renderer.render(state); }
-  function fail(error) { failed = true; stopLoop(); start.hidden = true; stop.hidden = true; syncRezero(); status.textContent = `Failed: ${error.message || error}`; retry.hidden = false; }
+  function fail(error) { failed = true; stopLoop(); start.hidden = true; stop.hidden = true; syncRezero(); syncStartNote(); status.textContent = `Failed: ${error.message || error}`; retry.hidden = false; }
   function nextFed() {
     while (fed && fed.left === 0) { if (fed.i >= fed.holds.length) { fed = null; return null; } fed.left = fed.holds[fed.i][0]; fed.q = [fed.holds[fed.i][1], fed.holds[fed.i][2]]; fed.i++; }
     if (!fed) return null; fed.left--; return fed.q;
@@ -159,7 +161,7 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
   }
   function toReady() { // pre-start: level, still, START and the GOAL callout shown; no tick, no timer
     stopLoop(); mode = 'ready'; replay = null; fed = null; state = createState(geometry); ticks = 0; recorder.reset(); renderer.reset(); firstInput = -1;
-    retry.hidden = true; start.hidden = false; start.disabled = false; start.textContent = 'START'; stop.hidden = true; syncRezero(); timeEl.hidden = true; who.hidden = true; pad.hidden = true;
+    retry.hidden = true; start.hidden = false; start.disabled = false; start.textContent = 'START'; stop.hidden = true; syncRezero(); syncStartNote(); timeEl.hidden = true; who.hidden = true; pad.hidden = true;
     padText = ''; timeText = ''; fade(false); status.textContent = 'Ready';
     draw();
   }
@@ -180,7 +182,7 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
     if (disposed || mode !== 'ready' || failed || !renderer || !state) return;
     mode = 'playing'; ticks = 0; recorder.reset(); start.hidden = true; start.disabled = false; timeEl.hidden = false; showTime();
     clearGyro(); if (gyroEnabled && gyroPermission === 'granted') attachGyro();
-    syncRezero(); status.textContent = 'Started'; canvas.focus(); resume();
+    syncRezero(); syncStartNote(); status.textContent = 'Started'; canvas.focus(); resume();
   }
   function begin() {
     if (mode !== 'ready' || failed || !renderer || !state || gyroPending) return;
@@ -201,23 +203,23 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
     if (!enabled || !gyroAvailable) {
       gyroEnabled = false; detachGyro(); clearGyro();
       if (!held.size && !pointer) select({ x: 0, y: 0 });
-      syncRezero(); onGyroChange?.(false); return Promise.resolve(false);
+      syncRezero(); syncStartNote(); onGyroChange?.(false); return Promise.resolve(false);
     }
     if (typeof window.DeviceOrientationEvent.requestPermission === 'function' && gyroPermission !== 'granted') {
       return requestGyroPermission().then(result => {
         const ok = !disposed && result === 'granted';
         gyroEnabled = ok;
         if (ok && mode === 'playing') { forgetPointer(); clearGyro(); attachGyro(); }
-        syncRezero(); onGyroChange?.(ok); return ok;
+        syncRezero(); syncStartNote(); onGyroChange?.(ok); return ok;
       });
     }
     gyroEnabled = true;
     if (mode === 'playing') { forgetPointer(); clearGyro(); attachGyro(); }
-    syncRezero(); onGyroChange?.(true); return Promise.resolve(true);
+    syncRezero(); syncStartNote(); onGyroChange?.(true); return Promise.resolve(true);
   }
   function watch(run, name = '') {
     if (failed || !renderer || !run || !(run.ticks > 0)) return false;
-    toReady(); mode = 'watching'; replay = run; start.hidden = true; stop.hidden = false; timeEl.hidden = false; pad.hidden = false; who.textContent = name; who.hidden = !name; showTime(); showInput(0, 0);
+    toReady(); mode = 'watching'; replay = run; start.hidden = true; syncStartNote(); stop.hidden = false; timeEl.hidden = false; pad.hidden = false; who.textContent = name; who.hidden = !name; showTime(); showInput(0, 0);
     status.textContent = name ? `Replay: ${name}` : 'Replay'; resume(); return true;
   }
   function leaveReplay() { if (mode === 'watching') { finish('Replay closed'); onWatchEnd?.({ won: false, stopped: true }); } }
