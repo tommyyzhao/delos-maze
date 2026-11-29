@@ -32,8 +32,13 @@ const LINEAR_ZONE = 0.5; // fraction of the error closed per tick near the targe
 // tilt. Replace by a quaternion-rate state if that ever matters. Rolling slip, floor bounce and
 // spin about the board normal are also omitted.
 const SIN_TILT = sin(MAX_TILT);
-// Tunable rolling-resistance approximation, not measured steel/wood data.
-export const ROLLING_RESISTANCE = 0.005;
+// Steel 6 mm ball (~0.9 g) on finished carved wood channels under glass:
+// - dry rolling resistance C_rr = delta / R (~1.15 deg breakaway slope on finished wood)
+// - velocity-dependent wood-grain / confined-channel dissipation (1/s)
+// - Coulomb tangential friction against wooden walls
+export const ROLLING_RESISTANCE = 0.02;
+export const ROLLING_DRAG = 2.2;
+export const WALL_FRICTION = 0.22;
 const MAX_CONTACT_STEPS = 512;
 const SKIN = 0.015;
 const CELL = 20;
@@ -232,10 +237,14 @@ function contact(g, s) {
     s.x += nx * push; s.y += ny * push;
     const vn = s.vx * nx + s.vy * ny;
     // Low-speed contact rests; a real impact has a small steel-on-wood bounce.
-    // Tangential velocity is untouched: pressing a wall must not glue the ball.
+    // Steel-on-wood wall friction scrubs tangential speed proportionally to normal impulse, never reversing or gluing.
     if (vn < 0) {
-      const bounce = vn < -12 ? 1.08 : 1;
-      s.vx -= bounce * vn * nx; s.vy -= bounce * vn * ny;
+      const bounce = vn < -30 ? 1.06 : 1;
+      const jn = -bounce * vn;
+      s.vx += jn * nx; s.vy += jn * ny;
+      const tx = -ny, ty = nx, vt = s.vx * tx + s.vy * ty;
+      const scrub = Math.min(Math.abs(vt), WALL_FRICTION * jn);
+      if (scrub) { const dir = vt > 0 ? 1 : -1; s.vx -= dir * scrub * tx; s.vy -= dir * scrub * ty; }
     }
   }
   return clearance(g, s) >= g.radius - 1e-6;
@@ -267,8 +276,9 @@ export function step(g, s, input) {
     // ponytail: when normal < 0 (fast flick + Coriolis) the ball is airborne by at most the 3 mm
     // under the glass lid; keep the 2D model but apply no resistance. Add a hop state if needed.
     const resistance = (5 / 7) * ROLLING_RESISTANCE * Math.max(0, normal) / METRES;
-    // Dry resistance can stop, never reverse, the combined rolling velocity.
-    const speed = hypot(s.vx, s.vy), remaining = Math.max(0, speed - resistance * h);
+    const drag = normal > 0 ? ROLLING_DRAG : 0;
+    // Dry rolling resistance + speed-dependent wood-grain/channel drag can stop, never reverse, rolling velocity.
+    const speed = hypot(s.vx, s.vy), remaining = Math.max(0, speed / (1 + drag * h) - resistance * h);
     const factor = speed ? remaining / speed : 0;
     s.vx *= factor; s.vy *= factor;
     s.x += s.vx * h; s.y += s.vy * h;

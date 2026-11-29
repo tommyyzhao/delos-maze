@@ -49,7 +49,7 @@ function gyroTilt(current, zero) {
 // Every playing tick feeds step() the quantised board-space tilt and records that same value: the live run IS its replay.
 export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRenderer = loadMazeRenderer, test = false }) {
   const $ = id => document.getElementById(`maze-${id}`);
-  const canvas = $('canvas'), status = $('status'), retry = $('retry'), start = $('start'), stop = $('stop'), goal = $('goal-label');
+  const canvas = $('canvas'), status = $('status'), retry = $('retry'), start = $('start'), stop = $('stop'), rezero = $('rezero'), goal = $('goal-label');
   const timeEl = $('time'), who = $('who'), pad = $('pad'), dot = $('pad-dot');
   const listeners = [], held = new Set();
   const recorder = new Recorder();
@@ -104,15 +104,22 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
     } catch { gyroPermission = 'denied'; return Promise.resolve('denied'); }
   }
   function clearGyro() { gyroZero = null; gyroRaw = null; gyroActive = false; }
+  function syncRezero() { if (rezero) rezero.hidden = !(mode === 'playing' && gyroEnabled && !failed); }
+  function recalibrate() {
+    if (!gyroEnabled || failed || mode !== 'playing') return;
+    gyroZero = gyroRaw ? { ...gyroRaw } : null;
+    if (!held.size) select({ x: 0, y: 0 });
+    status.textContent = 'Gyro zeroed';
+  }
   function clearInput() { forgetPointer(); held.clear(); clearGyro(); select({ x: 0, y: 0 }); }
   function stopLoop() { cancelAnimationFrame(frame); frame = 0; last = 0; elapsed = 0; detachGyro(); clearInput(); }
   function draw() { renderer.render(state); }
-  function fail(error) { failed = true; stopLoop(); start.hidden = true; stop.hidden = true; status.textContent = `Failed: ${error.message || error}`; retry.hidden = false; }
+  function fail(error) { failed = true; stopLoop(); start.hidden = true; stop.hidden = true; syncRezero(); status.textContent = `Failed: ${error.message || error}`; retry.hidden = false; }
   function nextFed() {
     while (fed && fed.left === 0) { if (fed.i >= fed.holds.length) { fed = null; return null; } fed.left = fed.holds[fed.i][0]; fed.q = [fed.holds[fed.i][1], fed.holds[fed.i][2]]; fed.i++; }
     if (!fed) return null; fed.left--; return fed.q;
   }
-  function finish(text) { stopLoop(); mode = 'ended'; stop.hidden = true; status.textContent = text; draw(); } // frozen on the last frame
+  function finish(text) { stopLoop(); mode = 'ended'; stop.hidden = true; syncRezero(); status.textContent = text; draw(); } // frozen on the last frame
   function tick(time) {
     frame = 0; if (disposed || failed || document.hidden || !state || (mode !== 'playing' && mode !== 'watching')) return;
     try {
@@ -137,7 +144,7 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
         if (mode === 'watching') {
           if (state.won || ticks >= replay.ticks) { showTime(); finish(state.won ? `Goal ${formatMs(ticksToMs(ticks))}` : 'Replay ended'); onWatchEnd?.({ won: state.won }); return; }
         } else if (state.won) {
-          showTime(); mode = 'won'; stopLoop(); status.textContent = `Goal ${formatMs(ticksToMs(ticks))}`; draw();
+          showTime(); mode = 'won'; stopLoop(); syncRezero(); status.textContent = `Goal ${formatMs(ticksToMs(ticks))}`; draw();
           onWin({ ms: ticksToMs(ticks), ticks, replay: recorder.snapshot() }); return;
         }
       }
@@ -152,12 +159,12 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
   }
   function toReady() { // pre-start: level, still, START and the GOAL callout shown; no tick, no timer
     stopLoop(); mode = 'ready'; replay = null; fed = null; state = createState(geometry); ticks = 0; recorder.reset(); renderer.reset(); firstInput = -1;
-    retry.hidden = true; start.hidden = false; start.disabled = false; start.textContent = 'START'; stop.hidden = true; timeEl.hidden = true; who.hidden = true; pad.hidden = true;
+    retry.hidden = true; start.hidden = false; start.disabled = false; start.textContent = 'START'; stop.hidden = true; syncRezero(); timeEl.hidden = true; who.hidden = true; pad.hidden = true;
     padText = ''; timeText = ''; fade(false); status.textContent = 'Ready';
     draw();
   }
   async function load() {
-    const current = ++request; stopLoop(); failed = true; mode = 'ready'; retry.hidden = true; start.hidden = false; start.disabled = true; start.textContent = 'Loading…'; status.textContent = 'Loading';
+    const current = ++request; stopLoop(); failed = true; mode = 'ready'; retry.hidden = true; start.hidden = false; start.disabled = true; start.textContent = 'Loading…'; syncRezero(); status.textContent = 'Loading';
     renderer?.dispose(); renderer = null;
     try {
       const parsed = parseMaze(MAZE_SVG); if (disposed || current !== request) return;
@@ -173,7 +180,7 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
     if (disposed || mode !== 'ready' || failed || !renderer || !state) return;
     mode = 'playing'; ticks = 0; recorder.reset(); start.hidden = true; start.disabled = false; timeEl.hidden = false; showTime();
     clearGyro(); if (gyroEnabled && gyroPermission === 'granted') attachGyro();
-    status.textContent = 'Started'; canvas.focus(); resume();
+    syncRezero(); status.textContent = 'Started'; canvas.focus(); resume();
   }
   function begin() {
     if (mode !== 'ready' || failed || !renderer || !state || gyroPending) return;
@@ -194,19 +201,19 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
     if (!enabled || !gyroAvailable) {
       gyroEnabled = false; detachGyro(); clearGyro();
       if (!held.size && !pointer) select({ x: 0, y: 0 });
-      onGyroChange?.(false); return Promise.resolve(false);
+      syncRezero(); onGyroChange?.(false); return Promise.resolve(false);
     }
     if (typeof window.DeviceOrientationEvent.requestPermission === 'function' && gyroPermission !== 'granted') {
       return requestGyroPermission().then(result => {
         const ok = !disposed && result === 'granted';
         gyroEnabled = ok;
         if (ok && mode === 'playing') { forgetPointer(); clearGyro(); attachGyro(); }
-        onGyroChange?.(ok); return ok;
+        syncRezero(); onGyroChange?.(ok); return ok;
       });
     }
     gyroEnabled = true;
     if (mode === 'playing') { forgetPointer(); clearGyro(); attachGyro(); }
-    onGyroChange?.(true); return Promise.resolve(true);
+    syncRezero(); onGyroChange?.(true); return Promise.resolve(true);
   }
   function watch(run, name = '') {
     if (failed || !renderer || !run || !(run.ticks > 0)) return false;
@@ -218,6 +225,7 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
   listen(retry, 'click', load);
   listen(start, 'click', begin);
   listen(stop, 'click', leaveReplay);
+  if (rezero) listen(rezero, 'click', recalibrate);
   const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
   function keys() { // arrow keys tilt while held
     if (failed || mode !== 'playing' || !renderer) return;
@@ -259,7 +267,7 @@ export function createMazeView({ onWin, onWatchEnd, onGyroChange, gyro, makeRend
   listen(window, 'resize', redraw);
   listen(matchMedia('(forced-colors: active)'), 'change', redraw);
   load();
-  const api = { redraw, reset, watch, setGyro, recalibrate() { gyroZero = gyroRaw; },
+  const api = { redraw, reset, watch, setGyro, recalibrate,
     dispose() { if (disposed) return; disposed = true; request++; stopLoop(); renderer?.dispose(); renderer = null; for (const remove of listeners) remove(); } };
   Object.defineProperties(api, { mode: { get() { return mode; }, enumerable: true }, ticks: { get() { return ticks; }, enumerable: true },
     gyro: { get() { return gyroEnabled; }, enumerable: true }, gyroSupported: { get() { return gyroSupported; }, enumerable: true } });

@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { quantize, Q } from '../replay.mjs';
 import { MAZE_SVG } from '../maze-data.mjs';
-import { parseMaze, createState, step, clearance, DT, GRAVITY, MM_PER_UNIT, MAX_TILT } from '../maze.mjs';
+import { parseMaze, createState, step, clearance, DT, GRAVITY, MM_PER_UNIT, MAX_TILT, ROLLING_RESISTANCE, ROLLING_DRAG } from '../maze.mjs';
 const g = parseMaze(MAZE_SVG);
 const HOLD = Number(process.env.HOLD || 30), LOOK = Number(process.env.LOOK || 22), VMAX = Number(process.env.VMAX || 160);
 const TAU = Number(process.env.TAU || 0.16), MARGIN = Number(process.env.MARGIN || 4), BRAKE = Number(process.env.BRAKE || 1);
@@ -30,6 +30,7 @@ while (heap.length) {
 const path = []; for (let i = to; i !== -1; i = prev[i]) path.push(at(i)); path.reverse();
 if (path[0].x !== at(from).x) throw new Error('no route');
 const A_MAX = (5 / 7) * GRAVITY / (MM_PER_UNIT / 1000) * Math.sin(MAX_TILT);
+const A_RR = (5 / 7) * ROLLING_RESISTANCE * GRAVITY / (MM_PER_UNIT / 1000);
 const arc = [0]; for (let i = 1; i < path.length; i++) arc.push(arc[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
 const along = p => { let best = 0, bd = Infinity; for (let i = 0; i < path.length; i++) { const d = Math.hypot(p.x - path[i].x, p.y - path[i].y); if (d < bd) { bd = d; best = i; } } return best; };
 const pointAt = s => { let i = 0; while (i < path.length - 1 && arc[i] < s) i++; return path[i]; };
@@ -41,7 +42,8 @@ export function record(maxSeconds = 120) {
     // slow down for upcoming turns: speed limit from the turn angle between now and the look-ahead
     const far = pointAt(arc[progress] + 3 * LOOK), turn = Math.abs(Math.atan2(far.y - s.y, far.x - s.x) - Math.atan2(dy, dx));
     const speed = Math.min(VMAX, Math.hypot(dist2, 0) * 6) * (1 - 0.6 * Math.min(1, Math.min(turn, 2 * Math.PI - turn) / 1.2));
-    let ax = (dx / dist2 * speed - s.vx) / TAU, ay = (dy / dist2 * speed - s.vy) / TAU;
+    const ux = dx / dist2, uy = dy / dist2;
+    let ax = (ux * speed - s.vx) / TAU + ROLLING_DRAG * s.vx + A_RR * ux, ay = (uy * speed - s.vy) / TAU + ROLLING_DRAG * s.vy + A_RR * uy;
     ax *= BRAKE; ay *= BRAKE;
     let ix = ax / A_MAX, iy = ay / A_MAX; const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
     const [qx, qy] = quantize(ix, iy), x = qx / Q, y = qy / Q; holds.push([HOLD, qx, qy]);

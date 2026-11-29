@@ -3,7 +3,7 @@ import { PHYSICS_VERSION, encodeReplay, decodeReplay, toBase64, formatMs } from 
 
 const $ = id => document.getElementById(`maze-${id}`);
 const test = new URLSearchParams(location.search).has('test');
-const keys = { best: 'delos-maze-best-v1', name: 'delos-maze-name', theme: 'delos-maze-theme', controls: 'delos-maze-controls' };
+const keys = { best: `delos-maze-best-v${PHYSICS_VERSION}`, name: 'delos-maze-name', theme: 'delos-maze-theme', controls: 'delos-maze-controls' };
 const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* in-session play still works */ } };
 const dialog = $('end'), input = $('name'), form = $('form'), submit = $('submit'), note = $('note'), list = $('board');

@@ -9,7 +9,7 @@ import { fields, hex } from './probe.mjs';
 
 const g = mazeGeometry();
 const flush = () => new Promise(r => setImmediate(r));
-const ids = ['canvas', 'goal-label', 'status', 'retry', 'start', 'stop', 'time', 'who', 'pad', 'pad-dot'];
+const ids = ['canvas', 'goal-label', 'status', 'retry', 'start', 'stop', 'rezero', 'time', 'who', 'pad', 'pad-dot'];
 
 function makeNode() {
   return {
@@ -229,4 +229,40 @@ async function setup({ coarse = true, hasGyro = true, requestPermission, angle =
   h.view.dispose();
 }
 
-console.log('PASS gyro: mobile default-on, desktop default-off, 3D neutral calibration, 0/90/180/270 orientations, iOS permission grant/deny, touch fallback, pause recalibration, bit-identical replay, cleanup');
+// 7. On-screen REZERO button: hidden pre-start & on desktop & in touch mode; visible on mobile gyro play; rezeros immediately
+{
+  const desktop = await setup({ coarse: false, hasGyro: true });
+  assert.equal(desktop.nodes.get('maze-rezero').hidden, true, 'hidden pre-start on desktop');
+  desktop.start();
+  assert.equal(desktop.nodes.get('maze-rezero').hidden, true, 'stays hidden during play on desktop');
+  desktop.view.dispose();
+
+  const h = await setup({ coarse: true, hasGyro: true });
+  const btn = h.nodes.get('maze-rezero');
+  assert.equal(btn.hidden, true, 'hidden before START');
+  h.start();
+  assert.equal(btn.hidden, false, 'visible on mobile while playing with gyro');
+  // Started in an awkward tilted pose (beta=5°), then moved to comfortable 40° handheld angle
+  h.orient(5, 0); h.tick();
+  h.orient(40, 0);
+  assert(h.tick().y > 0.99, 'tilted away from suboptimal initial start');
+  // Tap REZERO at the comfortable 40° posture -> immediately becomes new neutral (0, 0)
+  btn.fire('click');
+  assert.deepEqual(h.tick(), { x: 0, y: 0 }, 'REZERO makes current posture neutral immediately');
+  assert.equal(h.nodes.get('maze-status').textContent, 'Gyro zeroed');
+  // Subsequent tilt is relative to the new 40° zero
+  h.orient(15, 0);
+  assert(h.tick().y < -0.99, 'tilting forward from new 40° zero steers UP');
+  // Switching to Touch hides REZERO; switching back to Gyro shows it again
+  await h.view.setGyro(false);
+  assert.equal(btn.hidden, true, 'hidden when switched to Touch');
+  await h.view.setGyro(true);
+  assert.equal(btn.hidden, false, 'shown again when switched back to Gyro');
+  // Resetting hides REZERO
+  h.view.reset();
+  assert.equal(btn.hidden, true, 'hidden after reset to ready');
+  h.view.dispose();
+  assert.equal(btn.listeners.click?.length || 0, 0, 'rezero click listener cleaned up on dispose');
+}
+
+console.log('PASS gyro: mobile default-on, desktop default-off, 3D neutral calibration, 0/90/180/270 orientations, iOS permission grant/deny, touch fallback, pause recalibration, REZERO button, bit-identical replay, cleanup');

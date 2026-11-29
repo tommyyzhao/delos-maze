@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { MAZE_SVG } from '../maze-data.mjs';
 import { Q } from '../replay.mjs';
 import { GOAL_ELLIPSE, parseMaze, createState, step, clearance, projectedGravity, boardAcceleration, DT, MM_PER_UNIT,
-  ROLLING_RESISTANCE, MAX_TILT, MAX_TILT_ACCEL, GRAVITY, FLATNESS } from '../maze.mjs';
+  ROLLING_RESISTANCE, ROLLING_DRAG, WALL_FRICTION, MAX_TILT, MAX_TILT_ACCEL, GRAVITY, FLATNESS } from '../maze.mjs';
 
 const start = performance.now();
 const source = MAZE_SVG;
@@ -79,7 +79,9 @@ const settled = (state, degrees, bearing = 0) => { // board at rest at a static 
 };
 const rollingG = (5 / 7) * 9.80665 / 0.0005;
 assert.equal(MM_PER_UNIT / 1000, 0.0005, 'Rendered millimetres and physics metres share one scale');
-assert.equal(ROLLING_RESISTANCE, .005);
+assert.equal(ROLLING_RESISTANCE, .02);
+assert.equal(ROLLING_DRAG, 2.2);
+assert.equal(WALL_FRICTION, .22);
 const accelerations = [];
 for (const degrees of [1, 5, 15, 30]) {
   const radians = degrees * Math.PI / 180, input = { x: Math.sin(radians) / Math.sin(MAX_TILT), y: 0 };
@@ -92,23 +94,23 @@ for (const degrees of [1, 5, 15, 30]) {
   assert(Math.abs(pure.ax - (5 / 7) * 9.80665 * Math.sin(radians) / .0005) < 1e-6 && pure.ay === 0);
   assert(Math.abs(pure.normal - 9.80665 * Math.cos(radians)) < 1e-12);
   const ideal = (5 / 7) * 9.80665 * Math.sin(radians) / .0005;
-  const expected = ideal - rollingG * .005 * Math.cos(radians);
-  assert(Math.abs(state.vx / DT - expected) < 1e-9, 'Solid sphere acceleration minus explicit normal-force resistance');
+  const expected = Math.max(0, ideal / (1 + ROLLING_DRAG * DT) - rollingG * ROLLING_RESISTANCE * Math.cos(radians));
+  assert(Math.abs(state.vx / DT - expected) < 1e-9, 'Solid sphere acceleration minus explicit wood rolling resistance and drag');
   assert(Math.abs(ideal / ((5 / 7) * 9.80665 * .5 / .0005) - Math.sin(radians) / .5) < 1e-14);
   accelerations.push({ degrees, ideal, net: state.vx / DT });
 }
 let s = createState(g), initial = structuredClone(s);
-settled(s, .1);
-hold(s, { x: Math.sin(Math.PI / 1800) / .5, y: 0 }, .25);
+settled(s, 1);
+hold(s, { x: Math.sin(Math.PI / 180) / .5, y: 0 }, .25);
 assert.equal(s.vx, 0); assert.equal(s.x, g.spawn.x, 'Sub-resistance slope cannot propel uphill or jitter');
 s = createState(g);
 hold(s, level, 2); assert.deepEqual(s, initial, 'Level rest does not jitter');
-s.vx = 40; initial = { ...s }; hold(s, level, .25);
-assert(s.vx > 22 && s.x > initial.x + 7, 'Level preserves momentum instead of hidden braking');
+s.vx = 250; initial = { ...s }; hold(s, level, .25);
+assert(s.vx > 50 && s.vx < 120 && s.x > initial.x + 25, 'Level preserves realistic momentum and slows promptly');
 hold(s, level, .5); assert.equal(s.vx, 0); assert.equal(s.vy, 0);
 const stopped = { ...s }; hold(s, level, 1); assert.deepEqual(s, stopped, 'Resistance stops without reversing');
 s = createState(g); s.vx = -400; step(g, s, level); valid(s);
-assert(s.vx < -399 && Math.abs(s.x - g.spawn.x) > 1.6, 'Ordinary velocity is not capped at 72 SVG/s');
+assert(s.vx < -394 && Math.abs(s.x - g.spawn.x) > 1.6, 'Ordinary velocity is not capped at 72 SVG/s');
 s = settled(createState(g), 5); s.x = 755; s.y = 300; s.vx = -100; // open stretch of the outer channel (right side)
 for (let i = 0; i < 12; i++) step(g, s, { x: Math.sin(Math.PI / 36) / .5, y: 0 });
 valid(s); assert(s.vx < 0 && s.vx > -45, 'Counter-tilt brakes existing momentum');
@@ -145,7 +147,10 @@ for (const p of [{ x: 538, y: 680 }, { x: 310, y: 614 }, { x: 214, y: 404 }, { x
 }
 const highSpeedMilliseconds = performance.now() - highSpeedStart;
 s = createState(g); s.x = 786.4; s.y = 412; s.vy = 400;
-hold(s, { x: 1, y: 0 }, .03); assert(s.y > 423 && s.vy > 390, 'Wall preserves tangential velocity');
+hold(s, { x: 1, y: 0 }, .03); assert(s.y > 422 && s.vy > 340, 'Wall slows gently without gluing tangential velocity');
+const freeSlide = createState(g); freeSlide.x = 755; freeSlide.y = 300; freeSlide.vy = 400; hold(freeSlide, level, .05);
+const wallSlide = settled(createState(g), 30); wallSlide.x = 786.4; wallSlide.y = 412; wallSlide.vy = 400; hold(wallSlide, { x: 1, y: 0 }, .05);
+assert(wallSlide.vy < freeSlide.vy - 30 && wallSlide.vy > 200, 'Pressing into a wood wall adds tangible sliding friction without sticking');
 const wallX = s.x; hold(s, { x: -1, y: 0 }, .4);
 assert(s.x < wallX - 1 && s.vx < 0, 'Counter-tilt leaves wall contact');
 s = createState(g); s.x = 786; s.y = 412; s.vx = 400;
@@ -273,7 +278,7 @@ function play() {
 const first = play(), second = play(); assert.deepEqual(first, second, 'Fixed-input replay deterministic');
 assert(Math.hypot((first.state.x - GOAL_ELLIPSE.x) / GOAL_ELLIPSE.rx, (first.state.y - GOAL_ELLIPSE.y) / GOAL_ELLIPSE.ry) <= 1 && clearance(g, first.state) >= g.radius, 'win = centre inside the goal ellipse, clear of walls');
 const frozen = structuredClone(first.state); step(g, first.state, { x: 1, y: 0 }); assert.deepEqual(first.state, frozen);
-console.log(JSON.stringify({ accelerations, rollingResistance: ROLLING_RESISTANCE, maxTiltAccelRadPerS2: MAX_TILT_ACCEL,
+console.log(JSON.stringify({ accelerations, rollingResistance: ROLLING_RESISTANCE, rollingDrag: ROLLING_DRAG, wallFriction: WALL_FRICTION, maxTiltAccelRadPerS2: MAX_TILT_ACCEL,
   servo: { sequences: 2000, worstRimLiftFraction: servoWorstRim, worstRestingNormalMps2: servoWorstNormal,
     worstTiltRadians: servoWorstTilt, responses },
   budgetMilliseconds, highSpeedMilliseconds, contours: g.contours.map(c => c.length), radius: g.radius,
