@@ -72,13 +72,11 @@ const reply = async res => ({ status: res.status, ...(await res.json()) });
   r = await reply(await submit(e, { name: '  Pad Me  ' })); assert.equal(r.status, 200); assert.equal(r.top[0].name, 'Pad Me');
   r = await reply(await post(e, null, { raw: '{not json' })); assert.equal(r.status, 400);
   r = await reply(await post(e, null, { raw: '[]' })); assert.equal(r.status, 400);
-  // content-type must be JSON (a text/plain cross-site form post skips the CORS preflight); rejected before claiming a rate-limit slot
-  const slots = () => e.DB.raw.prepare('SELECT COUNT(*) AS c FROM attempts').get().c, before = slots();
+  // content-type must be JSON (a text/plain cross-site form post skips the CORS preflight)
   for (const type of [null, 'text/plain']) {
     const headers = { 'CF-Connecting-IP': '198.51.100.7' }; if (type) headers['content-type'] = type;
     r = await reply(await onRequestPost({ request: new Request('https://maze.test/api/runs', { method: 'POST', headers, body: JSON.stringify({ name: 'Ct', physics: PHYSICS_VERSION, replay: goodB64 }) }), env: e, params: {} })); assert.equal(r.status, 415);
   }
-  assert.equal(slots(), before, 'no slot claimed by the 415s');
   r = await reply(await post(e, null, { raw: JSON.stringify({ name: 'Big', physics: PHYSICS_VERSION, replay: 'A'.repeat(700_000) }) })); assert.equal(r.status, 413);
   r = await reply(await onRequestPost({ request: new Request('https://maze.test/api/runs', { method: 'POST', headers: { 'content-length': '9999999', 'content-type': 'application/json' }, body: '{}' }), env: e, params: {} })); assert.equal(r.status, 413);
   const bomb = toBase64(await gzip(new Uint8Array(3 * 1024 * 1024)));
@@ -87,19 +85,16 @@ const reply = async res => ({ status: res.status, ...(await res.json()) });
   const long = packRaw({ ticks: MAX_TICKS + 1, qx: new Int16Array(MAX_TICKS + 1), qy: new Int16Array(MAX_TICKS + 1) });
   r = await reply(await submit(e, { replay: toBase64(await gzip(long)) })); assert.equal(r.status, 422); assert.match(r.error, /length/);
 }
-// rate limit: 1 attempt / minute / salted IP hash, shared by accepted and rejected attempts; other IPs and salts are independent
+// no rate limit: rapid repeat submissions from the same IP are all accepted
 {
   const e = env(), ip = '203.0.113.9';
   assert.equal((await submit(e, { name: 'One' }, { ip })).status, 200);
-  const blocked = await reply(await submit(e, { name: 'Two' }, { ip })); assert.equal(blocked.status, 429); assert.match(blocked.error, /one submission per minute/);
-  assert.equal((await submit(e, { name: 'Two' }, { ip: '203.0.113.10' })).status, 200);
-  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 2);
-  // a rejected replay also consumes the attempt (verification CPU is what is being rationed)
-  const e2 = env(); assert.equal((await submit(e2, { replay: await b64(cut(full, 100)) }, { ip })).status, 422); assert.equal((await submit(e2, {}, { ip })).status, 429);
-  // window expiry
-  e.DB.raw.prepare('UPDATE attempts SET at = at - 61000').run(); assert.equal((await submit(e, { name: 'Three' }, { ip })).status, 200);
-  const rows = e.DB.raw.prepare('SELECT ip_hash FROM attempts').all(); assert(rows.every(r => /^[0-9a-f]{64}$/.test(r.ip_hash) && !r.ip_hash.includes('203')));
-  // a different salt hashes the same IP differently
+  assert.equal((await submit(e, { name: 'Two' }, { ip })).status, 200);
+  assert.equal((await submit(e, { name: 'Three' }, { ip })).status, 200);
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 3);
+  // a rejected replay does not block later submissions
+  const e2 = env(); assert.equal((await submit(e2, { replay: await b64(cut(full, 100)) }, { ip })).status, 422); assert.equal((await submit(e2, { name: 'After' }, { ip })).status, 200);
+  // a different salt still accepts the same IP
   const salted = { DB: e.DB, SCORE_SALT: 'other-salt' }; assert.equal((await submit(salted, { name: 'Four' }, { ip })).status, 200);
 }
 // per-name best: one row per case-insensitive name; faster verified run replaces, equal/slower does not
@@ -136,4 +131,4 @@ const reply = async res => ({ status: res.status, ...(await res.json()) });
   const res = await onRequestGet({ request: new Request('https://maze.test/'), env: e, params: { path: ['1', 'replay'] } });
   assert.deepEqual(new Uint8Array(await res.arrayBuffer()), Uint8Array.from(Buffer.from(goodB64, 'base64')), 'name "1" gets its own replay, not run id 1');
 }
-console.log('PASS runs API: accept (server ms), truncated/trailing/tampered/oversize/physics/name rejection, rate limit, per-name best, listing, replay download');
+console.log('PASS runs API: accept (server ms), truncated/trailing/tampered/oversize/physics/name rejection, no rate limit, per-name best, listing, replay download');

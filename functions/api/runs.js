@@ -3,7 +3,7 @@ import { PHYSICS_VERSION, MAX_TICKS, MAX_RAW_BYTES, decodeReplay, fromBase64, ma
 // ponytail: verification proves a run is physically valid under the shared deterministic physics, not that a
 // human played it in real time. A slow-motion or tool-assisted input stream is indistinguishable from play.
 // Add input-timing telemetry or signed session tokens only if that ever matters.
-const NAME = /^[A-Za-z0-9 _-]{1,16}$/, MAX_BODY = 600_000, WINDOW_MS = 60_000;
+const NAME = /^[A-Za-z0-9 _-]{1,16}$/, MAX_BODY = 600_000;
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 const fail = (error, status = 400) => json({ ok: false, error }, status);
 const top = async db => (await db.prepare('SELECT name, ticks, created_at AS createdAt FROM runs WHERE physics = ? ORDER BY ticks ASC, id ASC LIMIT 20').bind(String(PHYSICS_VERSION)).all()).results
@@ -40,11 +40,8 @@ export async function onRequestPost({ request, env, params }) {
   let bytes; try { bytes = fromBase64(body.replay); } catch (error) { return fail(error.message); }
   if (!bytes.length) return fail('empty replay');
 
-  // One attempt per minute per salted IP hash, claimed atomically BEFORE the CPU-heavy re-simulation, so rejected
-  // replays are rate-limited too (a stored-rows-only limit would leave verification unthrottled).
+  // Salted IP hash is stored with the run for abuse triage, but submissions are not rate-limited.
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown', hash = await hashIp(ip, env.SCORE_SALT), now = Date.now();
-  const claim = await env.DB.prepare('INSERT INTO attempts (ip_hash, at) VALUES (?1, ?2) ON CONFLICT(ip_hash) DO UPDATE SET at = ?2 WHERE at <= ?3').bind(hash, now, now - WINDOW_MS).run();
-  if (!claim.meta?.changes) return fail('slow down: one submission per minute', 429);
 
   let replay; try { replay = await decodeReplay(bytes); } catch (error) { return fail(`invalid replay: ${error.message}`, 422); }
   if (String(replay.physics) !== String(PHYSICS_VERSION)) return fail('replay was recorded under a different physics version', 409);
