@@ -3,29 +3,63 @@ import { PHYSICS_VERSION, encodeReplay, decodeReplay, toBase64, formatMs } from 
 
 const $ = id => document.getElementById(`maze-${id}`);
 const test = new URLSearchParams(location.search).has('test');
-const keys = { best: `delos-maze-best-v${PHYSICS_VERSION}`, name: 'delos-maze-name', theme: 'delos-maze-theme', controls: 'delos-maze-controls' };
+const keys = { best: `delos-maze-best-v${PHYSICS_VERSION}`, name: 'delos-maze-name', theme: 'delos-maze-theme', controls: 'delos-maze-controls', replayTip: 'delos-maze-replay-tip' };
 const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* in-session play still works */ } };
-const dialog = $('end'), input = $('name'), form = $('form'), submit = $('submit'), note = $('note'), list = $('board');
+const dialog = $('end'), panel = $('panel'), input = $('name'), form = $('form'), submit = $('submit'), note = $('note'), list = $('board'), tip = $('replay-tip'), tipClose = $('tip-close');
 // The leaderboard exists only after a win: nothing here touches /api/runs until onWin.
 // The server re-simulates every submitted replay from its recorded tilt inputs (see README, functions/api/runs.js).
 let mine = null, board = null, shownName = '', busy = false, epoch = 0, returnTo = null; // mine: this session's last winning run, kept in memory; board: null (loading) | 'offline' | top[]
+let tipShown = read(keys.replayTip) === '1', tipOpen = false, tipTarget = null;
 
+function dismissTip() {
+  tipOpen = false;
+  if (tipTarget) { tipTarget.className = ''; tipTarget = null; }
+  if (tip) tip.hidden = true;
+}
+function positionTip() {
+  if (!tipOpen || !tip || !panel || !tipTarget?.isConnected || !dialog.open) return;
+  const p = panel.getBoundingClientRect(), b = tipTarget.getBoundingClientRect();
+  const panelBottom = p.top + p.height, panelRight = p.left + p.width;
+  const btnCenter = b.left + b.width / 2;
+  const bottom = Math.max(8, Math.min(p.height - 44, Math.round(panelBottom - b.top + 8)));
+  tip.style.bottom = `${bottom}px`;
+  tip.style.setProperty?.('--arrow-right', `${Math.max(12, Math.round(panelRight - 8 - btnCenter))}px`);
+}
+function attachTip(target) {
+  if (!tip) return;
+  if (!target || !dialog.open) { if (tipTarget) { tipTarget.className = ''; tipTarget = null; } tip.hidden = true; return; }
+  if (!tipShown) { tipShown = true; tipOpen = true; write(keys.replayTip, '1'); }
+  if (!tipOpen) { tip.hidden = true; return; }
+  if (tipTarget && tipTarget !== target) tipTarget.className = '';
+  tipTarget = target; tipTarget.className = 'maze-tip-target';
+  tip.hidden = false;
+  positionTip();
+}
 function row({ rank, name, ms, me, watch }) {
   const item = document.createElement('li'), play = document.createElement('button');
   item.className = me ? 'me' : ''; if (me) item.setAttribute('aria-current', 'true');
   for (const text of [rank, name, formatMs(ms)]) { const cell = document.createElement('span'); cell.textContent = text; item.append(cell); }
-  play.type = 'button'; play.textContent = '▶'; play.setAttribute('aria-label', `Watch ${name}`); play.addEventListener('click', () => watch(play));
-  item.append(play); return item;
+  play.type = 'button'; play.textContent = '▶'; play.setAttribute('aria-label', `Watch ${name}`); play.addEventListener('click', () => { dismissTip(); watch(play); });
+  item.append(play); return { item, play };
 }
 function renderBoard() {
   list.replaceChildren();
-  if (board === null) return;
+  if (board === null) { attachTip(null); return; }
+  let target = null;
   const key = shownName.toLowerCase(), watchMine = button => startWatch(mine.replay, shownName || 'YOU', button);
-  if (board === 'offline') { list.append(row({ rank: '', name: shownName || 'YOU', ms: mine.ms, me: true, watch: watchMine })); return; }
+  if (board === 'offline') {
+    const built = row({ rank: '', name: shownName || 'YOU', ms: mine.ms, me: true, watch: watchMine });
+    list.append(built.item); attachTip(built.play); return;
+  }
   board.map((top, i) => ({ top, rank: i + 1, me: top.name.toLowerCase() === key })).filter(({ rank, me }) => rank <= 10 || me)
-    .forEach(({ top, rank, me }) => list.append(row({ rank, name: top.name, ms: top.ms, me, watch: button => watchStored(top.name, button) })));
+    .forEach(({ top, rank, me }) => {
+      const built = row({ rank, name: top.name, ms: top.ms, me, watch: button => watchStored(top.name, button) });
+      if (!target || me) target = built.play;
+      list.append(built.item);
+    });
   list.querySelector('.me')?.scrollIntoView({ block: 'nearest' });
+  attachTip(target);
 }
 async function loadBoard() {
   const mark = epoch; board = null; note.textContent = 'Loading…';
@@ -67,8 +101,11 @@ const view = createMazeView({ test, makeRenderer: test ? window.__makeRenderer :
   },
   onWatchEnd({ reset }) { if (!reset && mine) open(); }
 });
-function again() { epoch++; dialog.close(); view.reset(); }
+function again() { epoch++; dismissTip(); dialog.close(); view.reset(); }
 $('again').addEventListener('click', again);
+tipClose?.addEventListener('click', dismissTip);
+list.addEventListener('scroll', positionTip, { passive: true });
+window.addEventListener('resize', positionTip);
 dialog.addEventListener('cancel', event => { event.preventDefault(); if (form.hidden) again(); }); // Escape never discards an unsubmitted win
 dialog.addEventListener('keydown', event => { // focus trap: Tab wraps inside the dialog
   if (event.key !== 'Tab') return;

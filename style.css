@@ -53,7 +53,7 @@ canvas:focus-visible { outline:none } /* the board is the page; a ring around it
 .maze-end { width:100%; height:100%; max-width:none; max-height:none; margin:0; padding:0; border:0; background:none; color:var(--ink) }
 .maze-end[open] { display:flex; align-items:center; justify-content:center }
 .maze-end::backdrop { background:rgb(8 12 16 / .74) }
-.maze-panel { width:min(92vw,400px); max-height:92dvh; display:flex; flex-direction:column; align-items:stretch; gap:10px; padding:16px; border:1px solid var(--line); background:var(--panel); text-align:center }
+.maze-panel { position:relative; width:min(92vw,400px); max-height:92dvh; display:flex; flex-direction:column; align-items:stretch; gap:10px; padding:16px; border:1px solid var(--line); background:var(--panel); text-align:center }
 .maze-big { font:700 44px/1.1 var(--mono); color:var(--bright) }
 .maze-best { font:700 13px var(--mono); letter-spacing:.12em; color:var(--muted) }
 #maze-form { display:flex; gap:8px }
@@ -65,8 +65,13 @@ canvas:focus-visible { outline:none } /* the board is the page; a ring around it
 .maze-board li.me { background:var(--dim); color:var(--bright); font-weight:700 }
 .maze-board span:nth-child(2) { overflow-wrap:anywhere }
 .maze-board button { min-height:36px; padding:0; border:0; background:none }
+.maze-board button.maze-tip-target { color:var(--bright); outline:2px solid var(--bright); outline-offset:-2px }
+.maze-tip { position:absolute; right:8px; z-index:4; display:inline-flex; align-items:center; gap:8px; padding:6px 6px 6px 12px; font:700 13px/1.2 var(--mono); background:var(--bright); color:var(--selection-ink); border:1px solid var(--ink); box-shadow:0 6px 20px rgb(0 0 0 / .45) }
+.maze-tip:after { content:""; position:absolute; top:100%; right:var(--arrow-right,35px); transform:translateX(50%); border:7px solid transparent; border-top-color:var(--bright) }
+.maze-tip-close { min-height:28px; min-width:28px; padding:0; border:0; background:none; color:inherit; font:700 14px/1 var(--mono) }
+.maze-tip-close:hover:not(:disabled) { background:rgb(0 0 0 / .15); border-color:transparent }
 .maze-again { min-height:48px; letter-spacing:.15em; background:var(--bright); color:var(--selection-ink) }
 .maze-again:hover:not(:disabled) { background:var(--ink); color:var(--bg) }
 @media(max-width:600px) { .maze-start { min-width:130px; min-height:60px; font-size:24px } .maze-big { font-size:38px } }
 @media(prefers-reduced-motion:reduce) { * { transition:none!important } }
-@media(forced-colors:active) { .maze-goal-label,.maze-hud span,.maze-pad,.maze-stop,.maze-rezero { background:Canvas; color:CanvasText; border:1px solid CanvasText } .maze-goal-arrow { stroke:CanvasText; filter:none } .maze-pad-dot { background:Highlight } * { box-shadow:none!important } }
+@media(forced-colors:active) { .maze-goal-label,.maze-hud span,.maze-pad,.maze-stop,.maze-rezero,.maze-tip { background:Canvas; color:CanvasText; border:1px solid CanvasText } .maze-tip:after { border-top-color:CanvasText } .maze-goal-arrow { stroke:CanvasText; filter:none } .maze-pad-dot { background:Highlight } * { box-shadow:none!important } }
