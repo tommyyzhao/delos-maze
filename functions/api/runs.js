@@ -3,10 +3,11 @@ import { PHYSICS_VERSION, MAX_TICKS, MAX_RAW_BYTES, decodeReplay, fromBase64, ma
 // ponytail: verification proves a run is physically valid under the shared deterministic physics, not that a
 // human played it in real time. A slow-motion or tool-assisted input stream is indistinguishable from play.
 // Add input-timing telemetry or signed session tokens only if that ever matters.
-const NAME = /^[A-Za-z0-9 _-]{1,16}$/, MAX_BODY = 600_000;
+const NAME = /^[A-Za-z0-9 _-]{1,16}$/, KEY = /^[0-9a-f-]{36}$/, MAX_BODY = 600_000;
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 const fail = (error, status = 400) => json({ ok: false, error }, status);
-const top = async db => (await db.prepare('SELECT name, ticks, created_at AS createdAt FROM runs WHERE physics = ? ORDER BY ticks ASC, id ASC LIMIT 20').bind(String(PHYSICS_VERSION)).all()).results
+// ponytail: scans every current-physics row per request; add a best-per-name table when the table gets large.
+const top = async db => (await db.prepare('SELECT name, MIN(ticks) AS ticks, created_at AS createdAt FROM runs WHERE physics = ? GROUP BY name_key ORDER BY ticks ASC, id ASC LIMIT 20').bind(String(PHYSICS_VERSION)).all()).results
   .map(({ name, ticks, createdAt }) => ({ name, ms: ticksToMs(ticks), createdAt }));
 // D1 returns BLOBs as ArrayBuffer (or a number[] on older runtimes); never let Response stringify an array.
 const bytesOf = blob => (blob instanceof ArrayBuffer || ArrayBuffer.isView(blob) ? blob : Uint8Array.from(blob));
@@ -17,7 +18,7 @@ export async function onRequestGet({ request, env, params }) {
   if (!parts.length) return json({ physics: String(PHYSICS_VERSION), top: await top(env.DB) });
   if (parts.length === 2 && parts[1] === 'replay') {
     const key = decodeURIComponent(parts[0]);
-    const row = await env.DB.prepare('SELECT replay, physics FROM runs WHERE name_key = ? AND physics = ?').bind(key.toLowerCase(), String(PHYSICS_VERSION)).first();
+    const row = await env.DB.prepare('SELECT replay, physics FROM runs WHERE name_key = ? AND physics = ? ORDER BY ticks ASC, id ASC LIMIT 1').bind(key.toLowerCase(), String(PHYSICS_VERSION)).first();
     if (!row) return fail('no such run', 404);
     return new Response(bytesOf(row.replay), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-physics': row.physics } });
   }
@@ -34,8 +35,12 @@ export async function onRequestPost({ request, env, params }) {
   if (text.length > MAX_BODY) return fail('body too large', 413);
   let body; try { body = JSON.parse(text); } catch { return fail('invalid JSON'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('invalid body');
-  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const rawName = body.name ?? '';
+  if (typeof rawName !== 'string') return fail('name must be a string');
+  const name = rawName.trim() || 'anon';
   if (!NAME.test(name)) return fail('name must be 1-16 letters, digits, space, _ or -');
+  const runKey = body.key === undefined ? crypto.randomUUID() : typeof body.key === 'string' && KEY.test(body.key) ? body.key : null;
+  if (!runKey) return fail('invalid key');
   if (String(body.physics) !== String(PHYSICS_VERSION)) return fail(`physics version mismatch: server is ${PHYSICS_VERSION}; reload the page`, 409);
   let bytes; try { bytes = fromBase64(body.replay); } catch (error) { return fail(error.message); }
   if (!bytes.length) return fail('empty replay');
@@ -49,9 +54,10 @@ export async function onRequestPost({ request, env, params }) {
   if (!result.ok) return fail(`replay rejected: ${result.reason}`, 422);
 
   const key = name.toLowerCase(), ticks = replay.ticks;
-  // One atomic upsert: a slower resubmit never overwrites a faster run; a run from older physics is always replaced.
-  const saved = await env.DB.prepare('INSERT INTO runs (name, name_key, ticks, physics, replay, ip_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(name_key) DO UPDATE SET name = excluded.name, ticks = excluded.ticks, physics = excluded.physics, replay = excluded.replay, ip_hash = excluded.ip_hash, created_at = excluded.created_at WHERE excluded.ticks < runs.ticks OR runs.physics <> excluded.physics')
-    .bind(name, key, ticks, String(PHYSICS_VERSION), bytes.buffer, hash, now).run();
-  const stored = Boolean(saved.meta?.changes);
-  return json({ ok: true, ms: result.ms, ticks, stored, top: await top(env.DB) });
+  // Every verified run is stored as its own row; re-posting the same run_key with the same replay renames that row.
+  const saved = await env.DB.prepare('INSERT INTO runs (run_key, name, name_key, ticks, physics, replay, ip_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(run_key) DO UPDATE SET name = excluded.name, name_key = excluded.name_key WHERE runs.replay = excluded.replay')
+    .bind(runKey, name, key, ticks, String(PHYSICS_VERSION), bytes.buffer, hash, now).run();
+  if (!saved.meta?.changes) return fail('run key already used for a different run', 409);
+  const fastest = await env.DB.prepare('SELECT MIN(ticks) AS ticks FROM runs WHERE name_key = ? AND physics = ?').bind(key, String(PHYSICS_VERSION)).first();
+  return json({ ok: true, ms: result.ms, ticks, name, best: ticks <= fastest.ticks, top: await top(env.DB) });
 }

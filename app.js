@@ -6,10 +6,10 @@ const test = new URLSearchParams(location.search).has('test');
 const keys = { best: `delos-maze-best-v${PHYSICS_VERSION}`, name: 'delos-maze-name', theme: 'delos-maze-theme', controls: 'delos-maze-controls', replayTip: 'delos-maze-replay-tip' };
 const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* in-session play still works */ } };
-const dialog = $('end'), panel = $('panel'), input = $('name'), form = $('form'), submit = $('submit'), note = $('note'), list = $('board'), tip = $('replay-tip'), tipClose = $('tip-close');
+const dialog = $('end'), panel = $('panel'), input = $('name'), form = $('form'), note = $('note'), list = $('board'), tip = $('replay-tip'), tipClose = $('tip-close');
 // The leaderboard exists only after a win: nothing here touches /api/runs until onWin.
 // The server re-simulates every submitted replay from its recorded tilt inputs (see README, functions/api/runs.js).
-let mine = null, board = null, shownName = '', busy = false, epoch = 0, returnTo = null; // mine: this session's last winning run, kept in memory; board: null (loading) | 'offline' | top[]
+let mine = null, board = null, shownName = '', busy = false, pending = false, timer = 0, epoch = 0, returnTo = null; // mine: this session's last winning run, kept in memory; board: null (loading) | 'offline' | top[]
 let tipShown = read(keys.replayTip) === '1', tipOpen = false, tipTarget = null;
 
 function dismissTip() {
@@ -61,13 +61,25 @@ function renderBoard() {
   list.querySelector('.me')?.scrollIntoView({ block: 'nearest' });
   attachTip(target);
 }
-async function loadBoard() {
-  const mark = epoch; board = null; note.textContent = 'Loading…';
+async function save() {
+  clearTimeout(timer); timer = 0; if (!mine) return;
+  const name = input.value.trim();
+  if (name && !/^[A-Za-z0-9 _-]{1,16}$/.test(name)) { note.textContent = '1-16: letters, digits, space, _ -'; return; }
+  write(keys.name, name);
+  if (busy) { pending = true; return; }
+  busy = true; pending = false; const mark = ++epoch, run = mine; note.textContent = 'Saving…';
   try {
-    const response = await fetch('/api/runs', { cache: 'no-store' }); if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { top } = await response.json(); if (mark !== epoch) return; board = top; note.textContent = '';
-  } catch { if (mark !== epoch) return; board = 'offline'; note.textContent = 'Offline'; }
-  renderBoard();
+    run.b64 ??= toBase64(await encodeReplay(run.replay));
+    const payload = JSON.stringify({ key: run.key, name, physics: PHYSICS_VERSION, replay: run.b64 });
+    // keepalive lets the save outlive PLAY AGAIN or a closed tab, but browsers cap keepalive bodies at 64 KiB (a long noisy gyro run exceeds it).
+    const response = await fetch('/api/runs', { method: 'POST', keepalive: payload.length < 60_000, headers: { 'content-type': 'application/json' }, body: payload });
+    const body = await response.json().catch(() => ({}));
+    if (mark === epoch) {
+      if (!response.ok || !body.ok) note.textContent = body.error || `HTTP ${response.status}`;
+      else { shownName = name; board = body.top; note.textContent = name && !body.best ? 'Not your best' : 'Saved'; if (name && !body.best) $('end-best').textContent = ''; renderBoard(); }
+    }
+  } catch { if (mark === epoch) { board = 'offline'; note.textContent = 'Offline'; renderBoard(); } }
+  busy = false; if (pending) save();
 }
 function open() {
   if (!dialog.open) dialog.showModal();
@@ -93,20 +105,21 @@ const view = createMazeView({ test, makeRenderer: test ? window.__makeRenderer :
   gyro: savedControls === 'touch' ? false : savedControls === 'gyro' ? true : undefined,
   onGyroChange(enabled) { if (controls) controls.value = enabled ? 'gyro' : 'touch'; },
   onWin(run) {
-    mine = run; epoch++; shownName = '';
+    mine = run; mine.key = crypto.randomUUID(); epoch++; shownName = ''; pending = false;
     const old = Number(read(keys.best)), best = old > 0 && old < run.ms; if (!best) write(keys.best, String(run.ms));
     $('end-time').textContent = formatMs(run.ms); $('end-best').textContent = best ? `BEST ${formatMs(old)}` : 'NEW BEST';
-    form.hidden = false; submit.disabled = false; input.value = read(keys.name) || ''; note.textContent = ''; board = null; renderBoard();
-    open(); loadBoard();
+    form.hidden = false; input.value = read(keys.name) || ''; note.textContent = ''; board = null; renderBoard();
+    open(); save();
   },
   onWatchEnd({ reset }) { if (!reset && mine) open(); }
 });
-function again() { epoch++; dismissTip(); dialog.close(); view.reset(); }
+function again() { if (timer) save(); epoch++; dismissTip(); dialog.close(); view.reset(); }
 $('again').addEventListener('click', again);
 tipClose?.addEventListener('click', dismissTip);
 list.addEventListener('scroll', positionTip, { passive: true });
 window.addEventListener('resize', positionTip);
-dialog.addEventListener('cancel', event => { event.preventDefault(); if (form.hidden) again(); }); // Escape never discards an unsubmitted win
+window.addEventListener('online', () => { if (board === 'offline') save(); });
+dialog.addEventListener('cancel', event => { event.preventDefault(); again(); }); // every win is already saved
 dialog.addEventListener('keydown', event => { // focus trap: Tab wraps inside the dialog
   if (event.key !== 'Tab') return;
   const items = [...dialog.querySelectorAll('input,button')].filter(el => !el.disabled && el.getClientRects().length), first = items[0], last = items.at(-1);
@@ -114,18 +127,8 @@ dialog.addEventListener('keydown', event => { // focus trap: Tab wraps inside th
   if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
-form.addEventListener('submit', async event => {
-  event.preventDefault(); if (busy || !mine) return;
-  const name = input.value.trim(); if (!name) { input.focus(); return; }
-  busy = true; submit.disabled = true; note.textContent = 'Submitting…'; write(keys.name, name);
-  try {
-    const response = await fetch('/api/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, physics: PHYSICS_VERSION, replay: toBase64(await encodeReplay(mine.replay)) }) });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok || !body.ok) { note.textContent = body.error || `HTTP ${response.status}`; submit.disabled = false; }
-    else { epoch++; shownName = name; board = body.top; note.textContent = body.stored ? '' : 'Not your best'; if (!body.stored) $('end-best').textContent = ''; form.hidden = true; renderBoard(); $('again').focus(); } // clear local "NEW BEST" when the server kept a faster run
-  } catch { note.textContent = 'Offline'; submit.disabled = false; }
-  busy = false;
-});
+input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(save, 600); });
+form.addEventListener('submit', event => { event.preventDefault(); save(); });
 const menu = $('menu'), theme = $('theme');
 theme.value = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 theme.addEventListener('change', () => { document.documentElement.dataset.theme = theme.value === 'light' ? 'light' : 'dark'; write(keys.theme, document.documentElement.dataset.theme); view.redraw(); });

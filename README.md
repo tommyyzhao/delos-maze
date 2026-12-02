@@ -3,7 +3,7 @@
 Tilt-maze speedrun under glass. https://maze.tz.mt. MIT.
 
 ## Play
-START, then tilt: phone gyroscope on mobile (default, with on-screen REZERO button; switchable to touch in ☰), cursor, touch drag or arrow keys. `R` restarts. Reach the highlighted pocket. Time is physics ticks / 240 s; a hidden tab pauses. After the goal, submit a name for the top 10 and watch any run (▶; Escape or ✕ to leave).
+START, then tilt: phone gyroscope on mobile (default, with on-screen REZERO button; switchable to touch in ☰), cursor, touch drag or arrow keys. `R` restarts. Reach the highlighted pocket. Time is physics ticks / 240 s; a hidden tab pauses. Every winning run is saved automatically (`anon` by default); typing a name auto-saves and renames the run on the top-20 board. Watch any run (▶; Escape or ✕ to leave).
 
 ## Test
 Node 22.13+ (the API test uses `node:sqlite`):
@@ -21,7 +21,7 @@ Node 22.13+ (the API test uses `node:sqlite`):
 
 ## Deploy
 1. `npx wrangler d1 create delos-maze`; put the id in `wrangler.toml`.
-2. `npx wrangler d1 execute delos-maze --remote --file=schema.sql`
+2. `npx wrangler d1 execute delos-maze --remote --file=schema.sql` (existing DBs: `deploy/migrate-all-runs.sql` once)
 3. `npx wrangler pages project create delos-maze`; `npx wrangler pages secret put SCORE_SALT --project-name delos-maze`
 4. `sh deploy/build.sh dist && npx wrangler pages deploy dist --project-name delos-maze`
 5. Attach maze.tz.mt.
@@ -32,7 +32,7 @@ Per tick the input is the board-space tilt `{x, y}`, |v| <= 1, from cursor, touc
 Stream: `u8 format`, `u16 physics (LE)`, `varint ticks`, then runs of `(zigzag dx, zigzag dy, varint runLength-1)` against the previous run; gzipped, base64 in the POST. A 40 s solve is ~0.9 KB. See `replay.mjs`.
 
 ## Verification
-`POST /api/runs {name, physics, replay}`: validate, decode, re-simulate with the same `maze.mjs`, `det-math.mjs`, `maze-data.mjs` as the client. Accept only if the goal is reached exactly on the final tick, with no error and every |input| <= 1; otherwise 422 with the reason. The server computes the time; no client time is trusted. One attempt per minute per salted IP hash. Bounded by `MAX_TICKS` (10 min) and `MAX_WORK`. Measured CPU (`test/tools/cpu.mjs`, M-series Mac): honest 40 s run 79 ms; adversarial 10-min run 3.3-4.5 s. Needs Workers Paid (30 s CPU).
+`POST /api/runs {key?, name?, physics, replay}`: validate, decode, re-simulate with the same `maze.mjs`, `det-math.mjs`, `maze-data.mjs` as the client. Accept only if the goal is reached exactly on the final tick, with no error and every |input| <= 1; otherwise 422 with the reason. The server computes the time; no client time is trusted. Every verified run is stored as its own row; re-posting the same `key` with the same replay renames that row, and the board shows the best run per name. Bounded by `MAX_TICKS` (10 min) and `MAX_WORK`. Measured CPU (`test/tools/cpu.mjs`, M-series Mac): honest 40 s run 79 ms; adversarial 10-min run 3.3-4.5 s. Needs Workers Paid (30 s CPU).
 
 The goal is the ellipse `GOAL_ELLIPSE` in `maze.mjs`: ball centre inside it with wall clearance >= radius. The renderer draws the same constants. Moving it changes physics: bump `PHYSICS_VERSION`.
 

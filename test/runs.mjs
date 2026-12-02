@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { onRequestGet, onRequestPost } from '../functions/api/runs.js';
-import { PHYSICS_VERSION, MAX_TICKS, encodeReplay, toBase64, packRaw, gzip, quantize } from '../replay.mjs';
+import { PHYSICS_VERSION, MAX_TICKS, encodeReplay, toBase64, packRaw, gzip } from '../replay.mjs';
 import { expand } from './probe.mjs';
 
 let DatabaseSync; try { ({ DatabaseSync } = await import('node:sqlite')); } catch { console.log('SKIP runs: node:sqlite needs Node 22.13+'); process.exit(0); }
@@ -19,20 +19,26 @@ const cut = (r, n) => ({ ticks: n, qx: r.qx.slice(0, n), qy: r.qy.slice(0, n) })
 const winning = cut(full, WIN);
 const b64 = async r => toBase64(await encodeReplay(r));
 const goodB64 = await b64(winning);
+const fastFull = expand(JSON.parse(readFileSync(new URL('./maze-replay-fast.json', import.meta.url), 'utf8')));
+const { createState, step } = await import('../maze.mjs'); const { tiltOf, mazeGeometry } = await import('../replay.mjs');
+const g = mazeGeometry(), s = createState(g); let won = 0;
+for (let i = 0; i < fastFull.ticks && !s.won; i++) { step(g, s, tiltOf(fastFull, i)); won = i + 1; }
+assert(s.won && won < WIN);
+const faster = cut(fastFull, won), fasterB64 = await b64(faster);
 const env = () => ({ DB: fakeD1(), SCORE_SALT: 'test-salt' });
 let ipCounter = 0;
 const post = (e, body, { ip = `10.0.0.${++ipCounter}`, raw } = {}) => onRequestPost({ request: new Request('https://maze.test/api/runs', { method: 'POST', headers: { 'CF-Connecting-IP': ip, 'content-type': 'application/json' }, body: raw ?? JSON.stringify(body) }), env: e, params: {} });
 const submit = (e, over = {}, opts) => post(e, { name: 'Ada', physics: PHYSICS_VERSION, replay: goodB64, ...over }, opts);
 const reply = async res => ({ status: res.status, ...(await res.json()) });
 
-// accepted: server-computed ms, stored, listed
+// accepted: server-computed ms, stored, listed (no `stored` field)
 {
   const e = env(), r = await reply(await submit(e, { client_ms: 1 }));
-  assert.equal(r.status, 200); assert.equal(r.ok, true); assert.equal(r.ms, Math.round(WIN * 1000 / 240)); assert.equal(r.ticks, WIN); assert.equal(r.stored, true);
+  assert.equal(r.status, 200); assert.equal(r.ok, true); assert.equal(r.ms, Math.round(WIN * 1000 / 240)); assert.equal(r.ticks, WIN); assert.equal(r.name, 'Ada'); assert.equal(r.best, true); assert(!('stored' in r));
   assert.deepEqual(r.top.map(t => [t.name, t.ms]), [['Ada', 40433]]);
   const list = await (await onRequestGet({ request: new Request('https://maze.test/api/runs'), env: e, params: {} })).json();
   assert.equal(list.top.length, 1); assert.equal(list.top[0].ms, 40433); assert(Number.isInteger(list.top[0].createdAt)); assert.deepEqual(Object.keys(list.top[0]).sort(), ['createdAt', 'ms', 'name']);
-  const row = e.DB.raw.prepare('SELECT * FROM runs').get(); assert.equal(row.ticks, WIN); assert.equal(row.name_key, 'ada'); assert.match(row.ip_hash, /^[0-9a-f]{64}$/); assert(!row.ip_hash.includes('10.0.0'));
+  const row = e.DB.raw.prepare('SELECT * FROM runs').get(); assert.equal(row.ticks, WIN); assert.equal(row.name_key, 'ada'); assert.match(row.run_key, /^[0-9a-f-]{36}$/); assert.match(row.ip_hash, /^[0-9a-f]{64}$/); assert(!row.ip_hash.includes('10.0.0'));
   // replay served back byte-for-byte by name (case-insensitive)
   for (const key of ['ADA', 'ada']) {
     const res = await onRequestGet({ request: new Request(`https://maze.test/api/runs/${key}/replay`), env: e, params: { path: [key, 'replay'] } });
@@ -51,28 +57,29 @@ const reply = async res => ({ status: res.status, ...(await res.json()) });
     ['first half only', cut(full, 4000), /never reached/]]) {
     const r = await reply(await submit(e, { replay: await b64(replay) })); assert.equal(r.status, 422, label); assert.equal(r.ok, false); assert.match(r.error, match, label);
   }
-  const tampered = { ticks: WIN, qx: winning.qx.slice(), qy: winning.qy.slice() }; tampered.qx.fill(0, 3000, 3200); tampered.qy.fill(0, 3000, 3200); // a level pause where the real run was steering
+  const tampered = { ticks: WIN, qx: winning.qx.slice(), qy: winning.qy.slice() }; tampered.qx.fill(0, 3000, 3200); tampered.qy.fill(0, 3000, 3200);
   { const r = await reply(await submit(e, { replay: await b64(tampered) })); assert.equal(r.status, 422, 'tampered input'); assert.match(r.error, /rejected|never/); }
   const tooBig = { ticks: 1, qx: Int16Array.of(4096), qy: Int16Array.of(4096) };
-  const outOfRange = await gzip(packRaw(tooBig)); // |v| > 1 cannot even be decoded
+  const outOfRange = await gzip(packRaw(tooBig));
   { const r = await reply(await submit(e, { replay: toBase64(outOfRange) })); assert.equal(r.status, 422); assert.match(r.error, /tilt range/); }
   { const r = await reply(await submit(e, { replay: toBase64(Uint8Array.from([1, 2, 3, 4])) })); assert.equal(r.status, 422); assert.match(r.error, /gzip/); }
   { const r = await reply(await submit(e, { replay: '' })); assert.equal(r.status, 400); }
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 0, 'nothing stored for rejected replays');
 }
-// physics version, names, body shape, oversize, config
+// physics version, names (blank -> anon), keys, body shape, oversize, config
 {
   const e = env();
   let r = await reply(await submit(e, { physics: PHYSICS_VERSION + 1 })); assert.equal(r.status, 409); assert.match(r.error, /physics version/);
   r = await reply(await submit(e, { physics: undefined })); assert.equal(r.status, 409);
-  // a replay stream stamped with another physics version is rejected even when the request says current
   const stale = packRaw(winning); stale[1] = (PHYSICS_VERSION + 1) & 255;
   r = await reply(await submit(e, { replay: toBase64(await gzip(stale)) })); assert.equal(r.status, 409);
-  for (const name of ['', ' ', 'a'.repeat(17), 'bad<name>', 'émile', 'x;y', 5, null, undefined]) { r = await reply(await submit(e, { name })); assert.equal(r.status, 400, `name ${name}`); assert.match(r.error, /name/); }
-  r = await reply(await submit(e, { name: '  Pad Me  ' })); assert.equal(r.status, 200); assert.equal(r.top[0].name, 'Pad Me');
+  for (const name of ['', ' ', null, undefined]) { r = await reply(await submit(e, { name })); assert.equal(r.status, 200, `anon name ${name}`); assert.equal(r.name, 'anon'); }
+  r = await reply(await post(e, { physics: PHYSICS_VERSION, replay: goodB64 })); assert.equal(r.status, 200); assert.equal(r.name, 'anon');
+  for (const name of [5, 'a'.repeat(17), 'bad<name>', 'émile', 'x;y']) { r = await reply(await submit(e, { name })); assert.equal(r.status, 400, `name ${name}`); assert.match(r.error, /name/); }
+  for (const key of ['', null, 123, 'not-a-uuid', 'g'.repeat(36)]) { r = await reply(await submit(e, { key })); assert.equal(r.status, 400, `key ${key}`); assert.match(r.error, /key/); }
+  r = await reply(await submit(e, { name: '  Pad Me  ' })); assert.equal(r.status, 200); assert.equal(r.top.find(t => t.name === 'Pad Me').name, 'Pad Me');
   r = await reply(await post(e, null, { raw: '{not json' })); assert.equal(r.status, 400);
   r = await reply(await post(e, null, { raw: '[]' })); assert.equal(r.status, 400);
-  // content-type must be JSON (a text/plain cross-site form post skips the CORS preflight)
   for (const type of [null, 'text/plain']) {
     const headers = { 'CF-Connecting-IP': '198.51.100.7' }; if (type) headers['content-type'] = type;
     r = await reply(await onRequestPost({ request: new Request('https://maze.test/api/runs', { method: 'POST', headers, body: JSON.stringify({ name: 'Ct', physics: PHYSICS_VERSION, replay: goodB64 }) }), env: e, params: {} })); assert.equal(r.status, 415);
@@ -92,43 +99,57 @@ const reply = async res => ({ status: res.status, ...(await res.json()) });
   assert.equal((await submit(e, { name: 'Two' }, { ip })).status, 200);
   assert.equal((await submit(e, { name: 'Three' }, { ip })).status, 200);
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 3);
-  // a rejected replay does not block later submissions
   const e2 = env(); assert.equal((await submit(e2, { replay: await b64(cut(full, 100)) }, { ip })).status, 422); assert.equal((await submit(e2, { name: 'After' }, { ip })).status, 200);
-  // a different salt still accepts the same IP
   const salted = { DB: e.DB, SCORE_SALT: 'other-salt' }; assert.equal((await submit(salted, { name: 'Four' }, { ip })).status, 200);
 }
-// per-name best: one row per case-insensitive name; faster verified run replaces, equal/slower does not
+// every run is a row, board shows fastest per name, replay GET returns fastest, 20-cap, stale physics
 {
-  const e = env(), slow = await b64(winning);
-  // a genuinely faster win: the same controller with TAU=0.1 (`TAU=0.1 node test/record-replay.mjs test/maze-replay-fast.json`)
-  const fastFull = expand(JSON.parse(readFileSync(new URL('./maze-replay-fast.json', import.meta.url), 'utf8')));
-  const { createState, step } = await import('../maze.mjs'); const { tiltOf, mazeGeometry } = await import('../replay.mjs'); const g = mazeGeometry(), s = createState(g); let won = 0;
-  for (let i = 0; i < fastFull.ticks && !s.won; i++) { step(g, s, tiltOf(fastFull, i)); won = i + 1; }
-  assert(s.won && won < WIN); const faster = cut(fastFull, won), fasterB64 = await b64(faster);
-  let r = await reply(await submit(e, { name: 'Grace' })); assert.equal(r.stored, true);
-  r = await reply(await submit(e, { name: 'GRACE', replay: slow })); assert.equal(r.status, 200); assert.equal(r.stored, false, 'equal time does not replace'); assert.equal(r.top.length, 1);
-  r = await reply(await submit(e, { name: 'grace', replay: fasterB64 })); assert.equal(r.status, 200); assert.equal(r.stored, true, 'faster replaces'); assert.equal(r.ms, Math.round(faster.ticks * 1000 / 240));
-  assert.deepEqual(r.top.map(t => [t.name, t.ms]), [['grace', Math.round(faster.ticks * 1000 / 240)]], 'one row, newest spelling of the name');
-  r = await reply(await submit(e, { name: 'Grace', replay: slow })); assert.equal(r.stored, false, 'slower does not replace'); assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 1);
-  assert.equal(e.DB.raw.prepare('SELECT ticks FROM runs').get().ticks, faster.ticks);
-  // the stored replay is the faster one
-  const res = await onRequestGet({ request: new Request('https://maze.test/'), env: e, params: { path: ['GRACE', 'replay'] } }); assert.deepEqual(new Uint8Array(await res.arrayBuffer()), Uint8Array.from(Buffer.from(fasterB64, 'base64')));
+  const e = env(), fastMs = Math.round(faster.ticks * 1000 / 240);
+  const k1 = '11111111-1111-4111-8111-111111111111', k2 = '22222222-2222-4222-8222-222222222222';
+  let r = await reply(await submit(e, { key: k1, name: 'Grace', replay: goodB64 })); assert.equal(r.best, true);
+  r = await reply(await submit(e, { key: k2, name: 'grace', replay: fasterB64 })); assert.equal(r.status, 200); assert.equal(r.best, true); assert.equal(r.ms, fastMs);
+  r = await reply(await submit(e, { name: 'GRACE', replay: goodB64 })); assert.equal(r.status, 200); assert.equal(r.best, false);
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 3, 'all 3 runs stored as separate rows');
+  assert.deepEqual(r.top.map(t => [t.name, t.ms]), [['grace', fastMs]], 'one board entry showing fastest');
+  const res = await onRequestGet({ request: new Request('https://maze.test/'), env: e, params: { path: ['GRACE', 'replay'] } });
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), Uint8Array.from(Buffer.from(fasterB64, 'base64')), 'replay GET returns fastest');
   // ordering and the 20 cap: fastest first
   await submit(e, { name: 'Linus' }); r = await reply(await onRequestGet({ request: new Request('https://maze.test/'), env: e, params: {} })); assert.deepEqual(r.top.map(t => t.name), ['grace', 'Linus']);
-  for (let i = 0; i < 25; i++) e.DB.raw.prepare("INSERT INTO runs (name, name_key, ticks, physics, replay, ip_hash, created_at) VALUES (?, ?, ?, ?, x'00', 'h', 1)").run(`bot${i}`, `bot${i}`, 20000 + i, String(PHYSICS_VERSION));
+  for (let i = 0; i < 25; i++) e.DB.raw.prepare("INSERT INTO runs (run_key, name, name_key, ticks, physics, replay, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, x'00', 'h', 1)").run(`bot-key-${i}`, `bot${i}`, `bot${i}`, 20000 + i, String(PHYSICS_VERSION));
   r = await reply(await onRequestGet({ request: new Request('https://maze.test/'), env: e, params: {} })); assert.equal(r.top.length, 20); assert.equal(r.top[0].name, 'grace');
-  // rows of another physics version are not listed, and are replaced by a current-version run of the same name
-  e.DB.raw.prepare("INSERT INTO runs (name, name_key, ticks, physics, replay, ip_hash, created_at) VALUES ('Old', 'old', 100, 'old-physics', x'00', 'h', 1)").run();
+  // rows of another physics version are not listed
+  e.DB.raw.prepare("INSERT INTO runs (run_key, name, name_key, ticks, physics, replay, ip_hash, created_at) VALUES ('old-key', 'Old', 'old', 100, 'old-physics', x'00', 'h', 1)").run();
   r = await reply(await onRequestGet({ request: new Request('https://maze.test/'), env: e, params: {} })); assert(!r.top.some(t => t.name === 'Old'));
-  r = await reply(await submit(e, { name: 'old', replay: slow })); assert.equal(r.stored, true, 'a current-physics run supersedes a stale-physics row even if slower'); assert.equal(e.DB.raw.prepare("SELECT physics FROM runs WHERE name_key = 'old'").get().physics, String(PHYSICS_VERSION));
+}
+// rename by re-posting key, conflict on different replay, multiple anon rows
+{
+  const e = env(), K = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', K2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  let r = await reply(await post(e, { key: K, physics: PHYSICS_VERSION, replay: goodB64 }));
+  assert.equal(r.status, 200); assert.equal(r.name, 'anon');
+  const before = e.DB.raw.prepare('SELECT id, created_at FROM runs WHERE run_key = ?').get(K);
+  r = await reply(await submit(e, { key: K, name: 'Ada', replay: goodB64 }));
+  assert.equal(r.status, 200); assert.equal(r.name, 'Ada');
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 1);
+  const after = e.DB.raw.prepare('SELECT id, name, created_at FROM runs WHERE run_key = ?').get(K);
+  assert.equal(after.id, before.id); assert.equal(after.created_at, before.created_at); assert.equal(after.name, 'Ada');
+  assert.deepEqual(r.top.map(t => t.name), ['Ada']);
+  // re-posting K with a different valid replay -> 409, original row untouched
+  r = await reply(await submit(e, { key: K, name: 'Mallory', replay: fasterB64 }));
+  assert.equal(r.status, 409); assert.match(r.error, /different run/);
+  assert.equal(e.DB.raw.prepare('SELECT name, ticks FROM runs WHERE run_key = ?').get(K).name, 'Ada');
+  assert.equal(e.DB.raw.prepare('SELECT ticks FROM runs WHERE run_key = ?').get(K).ticks, WIN);
+  // two anon runs with different keys -> 2 rows, one anon board entry
+  const e2 = env();
+  await post(e2, { key: K, physics: PHYSICS_VERSION, replay: goodB64 });
+  r = await reply(await post(e2, { key: K2, physics: PHYSICS_VERSION, replay: fasterB64 }));
+  assert.equal(e2.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 2);
+  assert.deepEqual(r.top.map(t => t.name), ['anon']);
 }
 // a numeric name is a name, not a run id: its replay is its own
 {
-  const e = env(), fastFull = expand(JSON.parse(readFileSync(new URL('./maze-replay-fast.json', import.meta.url), 'utf8')));
-  const { createState, step } = await import('../maze.mjs'); const { tiltOf, mazeGeometry } = await import('../replay.mjs'); const g = mazeGeometry(), s = createState(g); let won = 0;
-  for (let i = 0; i < fastFull.ticks && !s.won; i++) { step(g, s, tiltOf(fastFull, i)); won = i + 1; }
-  await submit(e, { name: 'Bot', replay: await b64(cut(fastFull, won)) }); await submit(e, { name: '1' });
+  const e = env();
+  await submit(e, { name: 'Bot', replay: fasterB64 }); await submit(e, { name: '1' });
   const res = await onRequestGet({ request: new Request('https://maze.test/'), env: e, params: { path: ['1', 'replay'] } });
   assert.deepEqual(new Uint8Array(await res.arrayBuffer()), Uint8Array.from(Buffer.from(goodB64, 'base64')), 'name "1" gets its own replay, not run id 1');
 }
-console.log('PASS runs API: accept (server ms), truncated/trailing/tampered/oversize/physics/name rejection, no rate limit, per-name best, listing, replay download');
+console.log('PASS runs API: accept (server ms), truncated/trailing/tampered/oversize/physics/name/key rejection, no rate limit, all runs stored + rename by key, per-name best, listing, replay download');
