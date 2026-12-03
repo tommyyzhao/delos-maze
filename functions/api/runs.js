@@ -1,4 +1,4 @@
-import { PHYSICS_VERSION, MAX_TICKS, MAX_RAW_BYTES, decodeReplay, fromBase64, mazeGeometry, verifyReplay, ticksToMs } from '../../replay.mjs';
+import { PHYSICS_VERSION, decodeReplay, fromBase64, mazeGeometry, verifyReplay, ticksToMs } from '../../replay.mjs';
 
 // ponytail: verification proves a run is physically valid under the shared deterministic physics, not that a
 // human played it in real time. A slow-motion or tool-assisted input stream is indistinguishable from play.
@@ -35,12 +35,13 @@ export async function onRequestPost({ request, env, params }) {
   if (text.length > MAX_BODY) return fail('body too large', 413);
   let body; try { body = JSON.parse(text); } catch { return fail('invalid JSON'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('invalid body');
-  const rawName = body.name ?? '';
-  if (typeof rawName !== 'string') return fail('name must be a string');
-  const name = rawName.trim() || 'anon';
-  if (!NAME.test(name)) return fail('name must be 1-16 letters, digits, space, _ or -');
   const runKey = body.key === undefined ? crypto.randomUUID() : typeof body.key === 'string' && KEY.test(body.key) ? body.key : null;
   if (!runKey) return fail('invalid key');
+  const rawName = body.name ?? '';
+  if (typeof rawName !== 'string') return fail('name must be a string');
+  // The client sends a random per-device anon-xxxxxx for unnamed runs; this fallback covers a bare API call.
+  const name = rawName.trim() || `anon-${runKey.slice(0, 6)}`;
+  if (!NAME.test(name)) return fail('name must be 1-16 letters, digits, space, _ or -');
   if (String(body.physics) !== String(PHYSICS_VERSION)) return fail(`physics version mismatch: server is ${PHYSICS_VERSION}; reload the page`, 409);
   let bytes; try { bytes = fromBase64(body.replay); } catch (error) { return fail(error.message); }
   if (!bytes.length) return fail('empty replay');

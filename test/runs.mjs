@@ -66,15 +66,17 @@ const reply = async res => ({ status: res.status, ...(await res.json()) });
   { const r = await reply(await submit(e, { replay: '' })); assert.equal(r.status, 400); }
   assert.equal(e.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 0, 'nothing stored for rejected replays');
 }
-// physics version, names (blank -> anon), keys, body shape, oversize, config
+// physics version, names (blank -> anon-xxxxxx), keys, body shape, oversize, config
 {
   const e = env();
   let r = await reply(await submit(e, { physics: PHYSICS_VERSION + 1 })); assert.equal(r.status, 409); assert.match(r.error, /physics version/);
   r = await reply(await submit(e, { physics: undefined })); assert.equal(r.status, 409);
   const stale = packRaw(winning); stale[1] = (PHYSICS_VERSION + 1) & 255;
   r = await reply(await submit(e, { replay: toBase64(await gzip(stale)) })); assert.equal(r.status, 409);
-  for (const name of ['', ' ', null, undefined]) { r = await reply(await submit(e, { name })); assert.equal(r.status, 200, `anon name ${name}`); assert.equal(r.name, 'anon'); }
-  r = await reply(await post(e, { physics: PHYSICS_VERSION, replay: goodB64 })); assert.equal(r.status, 200); assert.equal(r.name, 'anon');
+  const anons = new Set();
+  for (const name of ['', ' ', null, undefined]) { r = await reply(await submit(e, { name })); assert.equal(r.status, 200, `anon name ${name}`); assert.match(r.name, /^anon-[0-9a-f]{6}$/); anons.add(r.name); }
+  r = await reply(await post(e, { physics: PHYSICS_VERSION, replay: goodB64 })); assert.equal(r.status, 200); assert.match(r.name, /^anon-[0-9a-f]{6}$/); anons.add(r.name);
+  assert(anons.size > 1, 'unnamed runs do not share one name');
   for (const name of [5, 'a'.repeat(17), 'bad<name>', 'émile', 'x;y']) { r = await reply(await submit(e, { name })); assert.equal(r.status, 400, `name ${name}`); assert.match(r.error, /name/); }
   for (const key of ['', null, 123, 'not-a-uuid', 'g'.repeat(36)]) { r = await reply(await submit(e, { key })); assert.equal(r.status, 400, `key ${key}`); assert.match(r.error, /key/); }
   r = await reply(await submit(e, { name: '  Pad Me  ' })); assert.equal(r.status, 200); assert.equal(r.top.find(t => t.name === 'Pad Me').name, 'Pad Me');
@@ -125,7 +127,7 @@ const reply = async res => ({ status: res.status, ...(await res.json()) });
 {
   const e = env(), K = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', K2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   let r = await reply(await post(e, { key: K, physics: PHYSICS_VERSION, replay: goodB64 }));
-  assert.equal(r.status, 200); assert.equal(r.name, 'anon');
+  assert.equal(r.status, 200); assert.equal(r.name, 'anon-aaaaaa', 'a bare unnamed call is named after its run key');
   const before = e.DB.raw.prepare('SELECT id, created_at FROM runs WHERE run_key = ?').get(K);
   r = await reply(await submit(e, { key: K, name: 'Ada', replay: goodB64 }));
   assert.equal(r.status, 200); assert.equal(r.name, 'Ada');
@@ -138,12 +140,14 @@ const reply = async res => ({ status: res.status, ...(await res.json()) });
   assert.equal(r.status, 409); assert.match(r.error, /different run/);
   assert.equal(e.DB.raw.prepare('SELECT name, ticks FROM runs WHERE run_key = ?').get(K).name, 'Ada');
   assert.equal(e.DB.raw.prepare('SELECT ticks FROM runs WHERE run_key = ?').get(K).ticks, WIN);
-  // two anon runs with different keys -> 2 rows, one anon board entry
+  // two unnamed runs with different keys -> 2 rows, 2 board entries; a device's own anon-xxxxxx name groups its runs
   const e2 = env();
   await post(e2, { key: K, physics: PHYSICS_VERSION, replay: goodB64 });
   r = await reply(await post(e2, { key: K2, physics: PHYSICS_VERSION, replay: fasterB64 }));
   assert.equal(e2.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 2);
-  assert.deepEqual(r.top.map(t => t.name), ['anon']);
+  assert.deepEqual(r.top.map(t => t.name), ['anon-bbbbbb', 'anon-aaaaaa']);
+  await submit(e2, { name: 'anon-1a2b' }); r = await reply(await submit(e2, { name: 'anon-1a2b', replay: fasterB64 }));
+  assert.equal(r.top.filter(t => t.name === 'anon-1a2b').length, 1); assert.equal(e2.DB.raw.prepare('SELECT COUNT(*) AS c FROM runs').get().c, 4);
 }
 // a numeric name is a name, not a run id: its replay is its own
 {

@@ -8,7 +8,7 @@ class Node {
   constructor(id = '') { this.id = id; this.hidden = false; this.disabled = false; this.open = false; this.value = ''; this.textContent = ''; this.style = {}; this.children = []; this.listeners = {}; this.attrs = {}; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); } removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter(x => x !== f); }
   fire(t, e = {}) { const event = { type: t, preventDefault() { this.prevented = true; }, target: this, ...e }; for (const f of this.listeners[t] || []) f(event); return event; }
-  setAttribute(k, v) { this.attrs[k] = v; } focus() { this.focused = true; } select() {} contains(n) { return n === this; }
+  setAttribute(k, v) { this.attrs[k] = v; } focus() { this.focused = true; } blur() { this.focused = false; } select() {} contains(n) { return n === this; }
   querySelector() { return null; } append(...c) { this.children.push(...c); } replaceChildren(...c) { this.children = c; } getBoundingClientRect() { return { left: 0, top: 0, width: 300, height: 300 }; } hasPointerCapture() { return false; }
   showModal() { this.open = true; } close() { this.open = false; } get isConnected() { return true; }
 }
@@ -42,17 +42,20 @@ assert.equal(view.mode, 'ready'); assert.equal(dialog.open, false); assert.equal
 get('maze-start').fire('click'); view.feed(holds); view.timeScale = 4; run(() => view.mode === 'won' || view.ticks > 2000);
 assert.equal(dialog.open, false); assert.equal(fetches.length, 0, 'no /api/runs while playing');
 
-// win: auto-saves via POST /api/runs with a 36-char key and name '' (when nothing saved); board shown, one-time replay tip points at a replay button
-view.timeScale = 4; run(() => view.mode === 'won'); await waitFor(() => get('maze-board').children.length === 2);
+// win: auto-saves via POST /api/runs with a 36-char key and a random per-device anon-xxxxxx name (when nothing saved); board shown with own row appended, one-time replay tip points at a replay button
+view.timeScale = 4; run(() => view.mode === 'won'); await waitFor(() => get('maze-board').children.length === 3);
 assert.equal(view.mode, 'won'); assert.equal(dialog.open, true);
 assert.equal(fetches.length, 1); assert.equal(fetches[0].url, '/api/runs'); assert.equal(fetches[0].method, 'POST');
 const key1 = fetches[0].body.key;
-assert.equal(key1.length, 36); assert.equal(fetches[0].body.name, '');
+const anon = fetches[0].body.name; assert.equal(key1.length, 36); assert.match(anon, /^anon-[0-9a-f]{6}$/); assert.equal(store.get('delos-maze-anon'), anon, 'anon name is per device, kept');
+assert.equal(get('maze-name').value, '', 'the anon name is never written into the name field'); assert.equal(store.get('delos-maze-name'), '');
+assert.equal(get('maze-again').focused, true, 'focus goes to PLAY AGAIN, never the auto-saving name field'); assert.notEqual(get('maze-name').focused, true);
 assert.equal(get('maze-end-time').textContent, '0:40.43'); assert.equal(get('maze-end-best').textContent, 'NEW BEST');
-assert.equal(get('maze-board').children.length, 2); assert.equal(get('maze-board').children[0].children[1].textContent, 'Zed');
+assert.equal(get('maze-board').children[0].children[1].textContent, 'Zed');
+{ const own = get('maze-board').children[2]; assert.equal(own.className, 'me', 'own unnamed run is shown and highlighted even off the board'); assert.equal(own.children[1].textContent, anon); }
 assert.equal(get('maze-replay-tip').hidden, false, 'one-time replay tip shown for new user');
 assert.equal(store.get('delos-maze-replay-tip'), '1', 'replay tip persisted as seen');
-assert.equal(get('maze-board').children[0].children[3].className, 'maze-tip-target', 'points at a replay button');
+assert.equal(get('maze-board').children[2].children[3].className, 'maze-tip-target', 'points at a replay button');
 
 // invalid name sends nothing and shows rule
 get('maze-name').value = 'bad<name>'; get('maze-form').fire('submit'); await flush();
@@ -99,5 +102,12 @@ globalThis.fetch = async () => { throw new Error('down'); };
 get('maze-start').fire('click'); view.feed(holds); view.timeScale = 4; run(() => view.mode === 'won'); await waitFor(() => get('maze-note').textContent === 'Offline');
 assert.equal(get('maze-end-best').textContent, 'NEW BEST', 'equal time is not worse than the stored best');
 assert.equal(get('maze-note').textContent, 'Offline'); assert.equal(get('maze-board').children.length, 1);
+// a win whose save never arrived is sent again when a later save gets through; a server error still leaves the own run watchable
+get('maze-again').fire('click'); fetches.length = 0; globalThis.fetch = makeFetch();
+get('maze-start').fire('click'); view.feed(holds); view.timeScale = 4; run(() => view.mode === 'won'); await waitFor(() => posts().length === 2);
+assert.equal(new Set(posts().map(p => p.body.key)).size, 2, 'the unsent run and the new run are both saved'); assert(posts().every(p => p.body.name === 'Grace'));
+get('maze-again').fire('click'); globalThis.fetch = async () => ({ ok: false, status: 500, json: async () => ({}) });
+get('maze-start').fire('click'); view.feed(holds); view.timeScale = 4; run(() => view.mode === 'won'); await waitFor(() => get('maze-note').textContent === 'HTTP 500');
+assert.equal(get('maze-board').children.length, 1); assert.equal(get('maze-board').children[0].className, 'me');
 assert.equal(PHYSICS_VERSION, 4);
-console.log('PASS app: auto-save on win (no /api/runs before), debounced/submit/PLAY-AGAIN rename with same key, validation, new key on next win, replay tip, watch/Escape, offline');
+console.log('PASS app: auto-save on win (no /api/runs before), debounced/submit/PLAY-AGAIN rename with same key, validation, per-device anon name, own row off the board, new key on next win, replay tip, watch/Escape, offline, unsent retry, server error');

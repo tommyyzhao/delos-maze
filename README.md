@@ -3,7 +3,7 @@
 Tilt-maze speedrun under glass. https://maze.tz.mt. MIT.
 
 ## Play
-START, then tilt: phone gyroscope on mobile (default, with on-screen REZERO button; switchable to touch in ☰), cursor, touch drag or arrow keys. `R` restarts. Reach the highlighted pocket. Time is physics ticks / 240 s; a hidden tab pauses. Every winning run is saved automatically (`anon` by default); typing a name auto-saves and renames the run on the top-20 board. Watch any run (▶; Escape or ✕ to leave).
+START, then tilt: phone gyroscope on mobile (default, with on-screen REZERO button; switchable to touch in ☰), cursor, touch drag or arrow keys. `R` restarts. Reach the highlighted pocket. Time is physics ticks / 240 s; a hidden tab pauses. Every winning run is saved automatically, under a random per-device `anon-xxxxxx` until a name is typed; the name auto-saves and renames the run. The board lists the top 10 names plus your own row. Watch any run (▶; Escape or ✕ to leave).
 
 ## Test
 Node 22.13+ (the API test uses `node:sqlite`):
