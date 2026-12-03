@@ -23,7 +23,7 @@ Node 22.13+ (the API test uses `node:sqlite`):
 1. `npx wrangler d1 create delos-maze`; put the id in `wrangler.toml`.
 2. `npx wrangler d1 execute delos-maze --remote --file=schema.sql` (existing DBs: `deploy/migrate-all-runs.sql` once)
 3. `npx wrangler pages project create delos-maze`; `npx wrangler pages secret put SCORE_SALT --project-name delos-maze`
-4. `sh deploy/build.sh dist && npx wrangler pages deploy dist --project-name delos-maze`
+4. `DELOS_D1_ID=<id> sh deploy/ship.sh` from a clean, committed tree: runs every test file at once, pushes, builds, deploys, and returns only when maze.tz.mt serves the new build (8 matching answers in a row, 3.5 s).
 5. Attach maze.tz.mt.
 
 ## Replay format
