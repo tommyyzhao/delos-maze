@@ -145,12 +145,12 @@ export function createMazeRenderer({ canvas, geometry: g, goalLabel, onContextLo
     key.shadow.camera.near = 20; key.shadow.camera.far = 900; key.shadow.bias = -.0003; key.shadow.normalBias = .12; key.shadow.radius = 2; scene.add(key);
     owned.add({ dispose() { key.shadow.dispose(); } });
     scene.add(new THREE.HemisphereLight(0xe7f0ff, 0x6f4a28, .7));
-    let forcedBefore, lightBefore;
+    let forcedBefore;
     function appearance() {
-      const forced = matchMedia('(forced-colors: active)').matches, light = document.documentElement.dataset.theme === 'light';
-      if (forced === forcedBefore && light === lightBefore) return;
-      forcedBefore = forced; lightBefore = light;
-      renderer.setClearColor(forced ? 0x161616 : light ? 0xe5e1d9 : 0x11181d, 0);
+      const forced = matchMedia('(forced-colors: active)').matches;
+      if (forced === forcedBefore) return;
+      forcedBefore = forced;
+      renderer.setClearColor(forced ? 0x161616 : 0x11181d, 0);
       floorMaterial.map = forced ? null : grain; wallMaterial.map = forced ? null : grain;
       floorMaterial.color.setHex(forced ? 0xffffff : 0xfff2dc); wallMaterial.color.setHex(forced ? 0x202020 : 0xe7cba1);
       ballMaterial.color.setHex(forced ? 0xffd900 : 0xe61c24); ballMaterial.emissive.setHex(forced ? 0x000000 : 0x52070a);

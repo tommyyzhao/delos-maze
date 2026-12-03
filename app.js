@@ -3,7 +3,7 @@ import { PHYSICS_VERSION, encodeReplay, decodeReplay, toBase64, formatMs } from 
 
 const $ = id => document.getElementById(`maze-${id}`);
 const test = new URLSearchParams(location.search).has('test');
-const keys = { best: `delos-maze-best-v${PHYSICS_VERSION}`, name: 'delos-maze-name', theme: 'delos-maze-theme', controls: 'delos-maze-controls', anon: 'delos-maze-anon', replayTip: 'delos-maze-replay-tip' };
+const keys = { best: `delos-maze-best-v${PHYSICS_VERSION}`, name: 'delos-maze-name', controls: 'delos-maze-controls', anon: 'delos-maze-anon', replayTip: 'delos-maze-replay-tip' };
 const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* in-session play still works */ } };
 const dialog = $('end'), panel = $('panel'), input = $('name'), form = $('form'), note = $('note'), list = $('board'), tip = $('replay-tip'), tipClose = $('tip-close');
@@ -142,9 +142,7 @@ dialog.addEventListener('keydown', event => { // focus trap: Tab wraps inside th
 });
 input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(save, 600); });
 form.addEventListener('submit', event => { event.preventDefault(); save(); input.blur(); }); // blur closes the phone keyboard: Enter is the only "done"
-const menu = $('menu'), theme = $('theme');
-theme.value = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-theme.addEventListener('change', () => { document.documentElement.dataset.theme = theme.value === 'light' ? 'light' : 'dark'; write(keys.theme, document.documentElement.dataset.theme); view.redraw(); });
+const menu = $('menu');
 if (controls && view.gyroSupported) {
   controls.hidden = false; controls.value = view.gyro ? 'gyro' : 'touch';
   controls.addEventListener('change', () => {

@@ -5,7 +5,6 @@
   --heading:"Arial Narrow","Aptos Narrow","Helvetica Neue",sans-serif;
   --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
 }
-:root[data-theme=light] { color-scheme:light; --bg:#e4ebee; --panel:#f1f5f6; --ink:#243c46; --muted:#4e6671; --line:#a2b5be; --dim:#d6e2e7; --bright:#00677c; --selection-ink:#f1f5f6; --err:#c62939 }
 * { box-sizing:border-box }
 html,body { height:100%; margin:0; overflow:hidden; overscroll-behavior:none; background:var(--bg) }
 body { height:100dvh; display:flex; flex-direction:column; color:var(--ink); font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif }

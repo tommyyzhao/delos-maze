@@ -25,7 +25,7 @@ const makeFetch = () => async (url, init = {}) => {
   return { ok: true, json: async () => ({ top }) };
 };
 Object.assign(globalThis, {
-  document: Object.assign(new Node('document'), { getElementById: get, createElement: () => new Node(), hidden: false, documentElement: { dataset: { theme: 'dark' } } }),
+  document: Object.assign(new Node('document'), { getElementById: get, createElement: () => new Node(), hidden: false }),
   window: new Node('window'), location: { search: '?test' }, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   requestAnimationFrame: fn => (raf = fn, 1), cancelAnimationFrame: () => { raf = null; },
   localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
