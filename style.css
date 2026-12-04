@@ -20,10 +20,10 @@ button:disabled { opacity:.5; cursor:default }
 .topbar { position:fixed; z-index:5; inset:0 0 auto; display:flex; justify-content:space-between; align-items:flex-start; padding:12px; pointer-events:none } /* floats in the dead space around the square board */
 .logo { position:relative; padding:5px 12px; font:italic 800 20px/1 var(--heading); letter-spacing:.15em }
 .logo:before { content:""; position:absolute; inset:0; border:2px solid var(--muted); border-radius:5px 2px 12px 2px; transform:skew(-12deg) }
-.maze-menu { position:relative; pointer-events:auto }
-.maze-menu summary { display:grid; place-items:center; width:44px; height:44px; border:1px solid var(--line); list-style:none; font:20px var(--mono); cursor:pointer }
-.maze-menu summary::-webkit-details-marker { display:none }
-.maze-menu-content { position:absolute; right:0; top:48px; display:grid; gap:10px; min-width:150px; padding:12px; border:1px solid var(--muted); background:var(--panel) }
+.topbar-end { display:flex; align-items:center; gap:8px; pointer-events:auto }
+.maze-gh { display:grid; place-items:center; width:44px; height:44px; border:1px solid var(--line); background:rgb(17 22 28 / .78); color:var(--ink) }
+.maze-gh:hover { background:var(--dim); border-color:var(--muted); color:var(--bright) }
+.maze-gh svg { width:20px; height:20px; fill:currentColor }
 
 .maze-stage { flex:1; min-height:0; display:grid; place-items:center }
 .maze-surface { position:relative; width:min(100vw,100dvh); aspect-ratio:1 }

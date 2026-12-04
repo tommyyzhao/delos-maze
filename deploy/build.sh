@@ -13,6 +13,8 @@ mkdir -p "$out/$v/vendor/three"
 cp $assets "$out/$v/"
 cp $three "$out/$v/vendor/three/"
 cp og.png "$out/"
+mkdir -p "$out/blog"
+cp blog/how-this-maze-gets-shipped.html blog/cicd-visual.html "$out/blog/"
 sed -e "s#href=\"\./#href=\"./$v/#g" -e "s#src=\"\./#src=\"./$v/#g" index.html > "$out/index.html"
 sed "s#/style\.css#/$v/style.css#" 404.html > "$out/404.html"
 [ -z "$(grep -oE '(href|src)="\./[^"]*"' "$out/index.html" | grep -v "\./$v/")" ] && grep -q "$v/style.css" "$out/404.html" || { printf 'build: asset path rewrite failed\n' >&2; exit 1; }

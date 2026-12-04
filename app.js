@@ -142,7 +142,6 @@ dialog.addEventListener('keydown', event => { // focus trap: Tab wraps inside th
 });
 input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(save, 600); });
 form.addEventListener('submit', event => { event.preventDefault(); save(); input.blur(); }); // blur closes the phone keyboard: Enter is the only "done"
-const menu = $('menu');
 if (controls && view.gyroSupported) {
   controls.hidden = false; controls.value = view.gyro ? 'gyro' : 'touch';
   controls.addEventListener('change', () => {
@@ -150,6 +149,4 @@ if (controls && view.gyroSupported) {
     view.setGyro(wantGyro).then(enabled => { controls.value = enabled ? 'gyro' : 'touch'; if (enabled === wantGyro) write(keys.controls, enabled ? 'gyro' : 'touch'); });
   });
 }
-document.addEventListener('keydown', event => { if (event.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
-document.addEventListener('click', event => { if (!menu.contains(event.target)) menu.open = false; });
 if (test) window.__maze = view;
