@@ -5,34 +5,117 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>How this maze gets shipped — DELOS Maze</title>
-<meta name="description" content="How DELOS Maze is tested, built, deployed, and verified live on Cloudflare Pages.">
+<meta name="description" content="How DELOS Maze is tested, pushed, deployed, and verified live with one shell script.">
 <meta name="theme-color" content="#11161c">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2311161c'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%2365e5ed' stroke-width='4'/%3E%3C/svg%3E">
 <style>
-:root{color-scheme:dark;--bg:#11161c;--panel:#141d25;--ink:#c4d9e0;--muted:#8ca2ad;--line:#344a56;--bright:#65e5ed;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--heading:"Arial Narrow","Aptos Narrow","Helvetica Neue",sans-serif}
+:root{
+  color-scheme:dark;
+  --bg:#11161c; --panel:#141d25; --track:#1a2530; --ink:#c4d9e0; --hi:#e8f4f7;
+  --muted:#8ca2ad; --line:#344a56; --bright:#65e5ed; --green:#5fd39a;
+  --amber:#e8b64c; --red:#ef4955; --violet:#b48cf5; --blue:#5b9dff;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --heading:"Arial Narrow","Aptos Narrow","Helvetica Neue",sans-serif;
+}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:var(--bright);text-underline-offset:4px}
-a:hover{color:var(--ink)}
+a:hover{color:var(--hi)}
 :focus-visible{outline:2px solid var(--bright);outline-offset:3px}
-header{max-width:720px;margin:0 auto;padding:28px 20px 0;display:flex;justify-content:space-between;align-items:center}
+
+header{max-width:740px;margin:0 auto;padding:28px 20px 0;display:flex;justify-content:space-between;align-items:center}
 .logo{position:relative;padding:5px 12px;font:italic 800 20px/1 var(--heading);letter-spacing:.15em;color:var(--ink);text-decoration:none}
 .logo:before{content:"";position:absolute;inset:0;border:2px solid var(--muted);border-radius:5px 2px 12px 2px;transform:skew(-12deg)}
 .back{font:13px var(--mono);color:var(--muted);text-decoration:none}
 .back:hover{color:var(--bright)}
-main{max-width:720px;margin:0 auto;padding:24px 20px 64px}
-h1{font:800 clamp(34px,7vw,52px)/1.05 var(--heading);letter-spacing:.04em;margin:.4em 0 .15em;color:#e8f4f7}
-h2{font:800 22px/1.2 var(--heading);letter-spacing:.08em;text-transform:uppercase;color:#e8f4f7;margin:2em 0 .6em}
-code{font:14px var(--mono);background:var(--panel);border:1px solid var(--line);padding:1px 5px}
-pre{background:var(--panel);border:1px solid var(--line);padding:14px 16px;overflow-x:auto}
-pre code{background:none;border:0;padding:0}
-table{width:100%;border-collapse:collapse;font:14px var(--mono);margin:1em 0}
-th,td{border:1px solid var(--line);padding:8px 10px;text-align:left}
-th{background:var(--panel);color:#e8f4f7}
-td:last-child,th:last-child{text-align:right}
-strong{color:#e8f4f7}
-li{margin:.5em 0}
-.colophon{border-top:1px solid var(--line);margin-top:3em;padding-top:1em;font-size:14px;color:var(--muted)}
+
+main{max-width:740px;margin:0 auto;padding:24px 20px 64px}
+h1{font:800 clamp(34px,7vw,50px)/1.06 var(--heading);letter-spacing:.03em;margin:.35em 0 .45em;color:var(--hi)}
+h2{font:800 20px/1.2 var(--heading);letter-spacing:.07em;text-transform:uppercase;color:var(--hi);margin:2.1em 0 .55em}
+p{margin:.85em 0}
+strong{color:var(--hi)}
+code{font:13.5px var(--mono);background:var(--panel);border:1px solid var(--line);padding:1px 5px}
+pre{background:var(--panel);border:1px solid var(--line);padding:13px 16px;overflow-x:auto;margin:1em 0}
+pre code{background:none;border:0;padding:0;color:var(--hi)}
+
+.viz{background:var(--panel);border:1px solid var(--line);padding:16px 18px;margin:1.2em 0 1.4em}
+.viz-title{font:700 13px/1.3 var(--mono);color:var(--hi);letter-spacing:.04em;text-transform:uppercase;margin:0 0 12px}
+.viz-cap{font:12.5px/1.45 var(--mono);color:var(--muted);margin:12px 0 0}
+
+/* Visual 1: Before vs After true-scale Gantt */
+.axis{display:grid;grid-template-columns:122px 1fr 68px;gap:10px;align-items:end;margin-bottom:6px}
+.axis-ticks{position:relative;height:16px;border-bottom:1px solid var(--line);font:11px/1 var(--mono);color:var(--muted)}
+.axis-ticks span{position:absolute;bottom:4px;transform:translateX(-50%);white-space:nowrap}
+.axis-ticks span:first-child{transform:none}
+.axis-ticks span:last-child{transform:translateX(-100%)}
+
+.lane-group{display:grid;grid-template-columns:122px 1fr 68px;gap:10px;align-items:center;margin:10px 0}
+.lane-label{font:700 12.5px/1.3 var(--mono);color:var(--hi)}
+.lane-sub{display:block;font-weight:400;font-size:11.5px;color:var(--muted)}
+.lane-total{font:700 12.5px var(--mono);text-align:right;white-space:nowrap}
+.lane-total.old{color:var(--red)}
+.lane-total.new{color:var(--green)}
+
+.gantt-stack{display:flex;flex-direction:column;gap:4px}
+.gantt-track{position:relative;height:26px;background:var(--track);display:flex;align-items:stretch}
+.seg{height:100%;display:flex;align-items:center;justify-content:center;font:700 10.5px/1 var(--mono);color:#0b1116;white-space:nowrap;overflow:hidden;border-right:1px solid var(--panel)}
+.seg:last-child{border-right:0}
+.seg.t-old{background:var(--red)}
+.seg.t-dup{background:repeating-linear-gradient(-45deg,#ef4955,#ef4955 6px,#c83743 6px,#c83743 12px);color:#fff}
+.seg.t-dep{background:var(--violet)}
+.seg.t-push{background:var(--blue)}
+.seg.t-chk-old{background:var(--amber)}
+.seg.t-tiny{background:var(--muted);min-width:2px}
+.seg.t-fast{background:var(--bright)}
+.seg.t-chk-new{background:var(--green)}
+
+.sublane{position:relative;height:18px}
+.sub-bar{position:absolute;top:3px;height:12px;background:var(--blue);border:1px solid #0b1116}
+.sub-lbl{position:absolute;top:3px;font:11px/12px var(--mono);color:var(--blue);white-space:nowrap}
+
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:12px;font:12px/1.4 var(--mono);color:var(--muted)}
+.key{display:inline-flex;align-items:center;gap:6px}
+.sw{width:10px;height:10px;display:inline-block;flex:0 0 auto}
+.sw.tick{width:2px;height:12px;background:var(--hi)}
+
+/* Visual 2: Side-by-side bottleneck cards */
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:1.2em 0 1.4em}
+.two-col .viz{margin:0}
+
+.bar-list{display:flex;flex-direction:column;gap:9px}
+.bar-item{display:grid;grid-template-columns:96px 1fr 50px;gap:8px;align-items:center}
+.bar-lbl{font:12px/1.25 var(--mono);color:var(--ink)}
+.bar-bg{height:18px;background:var(--track);position:relative;overflow:hidden;display:flex}
+.bar-in{height:100%;display:flex;align-items:center;padding-left:6px;font:700 10.5px/1 var(--mono);color:#0b1116;white-space:nowrap}
+.bar-v{font:700 12px var(--mono);color:var(--muted);text-align:right;white-space:nowrap}
+
+.stack-bar{display:flex;height:28px;background:var(--track);overflow:hidden;margin:6px 0 8px}
+.stack-seg{display:flex;align-items:center;justify-content:center;font:700 11px/1 var(--mono);color:#0b1116;white-space:nowrap;overflow:hidden;border-right:1px solid var(--panel)}
+.stack-seg:last-child{border-right:0}
+
+/* Visual 3: Edge propagation race */
+.tl-row{display:grid;grid-template-columns:68px 1fr;gap:10px;align-items:center;margin:7px 0}
+.tl-lbl{font:12px var(--mono);color:var(--muted)}
+.tl-track{position:relative;height:18px;background:var(--track)}
+.tl-seg{position:absolute;top:0;height:100%}
+.tl-ret{position:absolute;top:-3px;width:2px;height:24px;background:var(--hi)}
+
+/* Visual 4: Real runs */
+.runs-list .bar-item{grid-template-columns:126px 1fr 50px}
+
+.colophon{border-top:1px solid var(--line);margin-top:2.8em;padding-top:1em;font-size:14px;color:var(--muted)}
+
+@media(max-width:640px){
+  .two-col{grid-template-columns:1fr}
+  .axis{display:none}
+  .lane-group{grid-template-columns:1fr;gap:5px}
+  .lane-label{display:flex;justify-content:space-between;align-items:baseline}
+  .lane-total{text-align:left;font-size:12px}
+  .bar-item,.runs-list .bar-item{grid-template-columns:96px 1fr 48px}
+}
+@media(forced-colors:active){
+  .seg,.sub-bar,.bar-in,.stack-seg,.tl-seg{forced-color-adjust:none}
+}
 </style>
 </head>
 <body>
@@ -43,46 +126,169 @@ li{margin:.5em 0}
 <main>
 <h1>How this maze gets shipped</h1>
 
-<p>Nothing ships this game automatically. Once a change is committed, one command takes it live:</p>
+<p>No GitHub Actions, no deploy hooks. Once a change is committed, one shell script takes it live on Cloudflare Pages:</p>
 
 <pre><code>sh deploy/ship.sh</code></pre>
 
-<p>It tests, pushes, builds, deploys, and verifies the live site before exiting. The old way took about thirty-five seconds — and could report success while the edge still served the previous build.</p>
+<p>It runs every test file in parallel, pushes to GitHub while building and deploying, and then keeps polling <a href="https://maze.tz.mt">maze.tz.mt</a> until the new build answers eight times in a row. Doing those steps by hand used to take around thirty-five seconds — and checking the live site once right after <code>wrangler</code> exited often hit stale edge cache.</p>
 
-<h2>Where the seconds went</h2>
+<h2>Before and after</h2>
 
-<table>
-<thead><tr><th>Step</th><th>Time</th></tr></thead>
-<tbody>
-<tr><td>Tests (13 files, one after another)</td><td>11.6 s</td></tr>
-<tr><td>Deploy (<code>wrangler pages deploy</code>)</td><td>8.9 s</td></tr>
-<tr><td>Push</td><td>1.7 s</td></tr>
-<tr><td>Live check</td><td>1.0 s</td></tr>
-<tr><td>Commit, build, config</td><td>0.2 s</td></tr>
-</tbody>
-</table>
+<p>Two habits inflated the old runtime: running the test suite twice (once before committing and once before deploying) and running all 13 test files one after another. Reordering the steps cuts total wall-clock time almost in half even though we spend more time verifying the live edge at the end.</p>
 
-<p>A full run did the tests twice, before and after committing (~35 s in all; the one recorded end to end took 37.5 s).</p>
+<div class="viz" role="region" aria-label="Pipeline comparison before and after optimization">
+  <div class="viz-title">End-to-end ship timeline (shared 35 s scale)</div>
+  <div class="axis" aria-hidden="true">
+    <div></div>
+    <div class="axis-ticks">
+      <span style="left:0%">0 s</span>
+      <span style="left:28.57%">10 s</span>
+      <span style="left:57.14%">20 s</span>
+      <span style="left:85.71%">30 s</span>
+      <span style="left:100%">35 s</span>
+    </div>
+    <div></div>
+  </div>
 
-<p>And &ldquo;deployment complete&rdquo; is not &ldquo;live.&rdquo; The new build first appears 7.4&ndash;8.0 s into the deploy, but the old one can answer again: in four of six deploys it did, for up to 2.95 s; in three of the six, it was still answering after <code>wrangler</code> had returned success, for up to 1.15 s. One check at that moment is a coin flip.</p>
+  <div class="lane-group">
+    <div class="lane-label">Before<span class="lane-sub">serial, 2× tests</span></div>
+    <div class="gantt-track" title="Tests 11.6 s + commit/build 0.2 s + Tests 11.6 s + push 1.7 s + deploy 8.9 s + 1.0 s check = 35.0 s">
+      <div class="seg t-old" style="width:33.14%">11.6s</div>
+      <div class="seg t-tiny" style="width:0.57%" title="Commit/build 0.2 s"></div>
+      <div class="seg t-dup" style="width:33.14%">11.6s ×2</div>
+      <div class="seg t-push" style="width:4.86%" title="Push 1.7 s"></div>
+      <div class="seg t-dep" style="width:25.43%">8.9s</div>
+      <div class="seg t-chk-old" style="width:2.86%" title="Live check 1.0 s"></div>
+    </div>
+    <div class="lane-total old">35.0 s</div>
+  </div>
 
-<h2>The fix</h2>
+  <div class="lane-group">
+    <div class="lane-label">deploy/ship.sh<span class="lane-sub">parallel + verified</span></div>
+    <div class="gantt-stack">
+      <div class="gantt-track" title="Parallel tests 3.5 s + build/deploy 8.1 s + 8-hit live check 7.1–7.8 s">
+        <div class="seg t-fast" style="width:10.00%">3.5s</div>
+        <div class="seg t-dep" style="width:23.14%">8.1s</div>
+        <div class="seg t-chk-new" style="width:21.43%">~7.5s (8×)</div>
+      </div>
+      <div class="sublane" aria-label="git push overlapped under build and deploy">
+        <span class="sub-bar" style="left:10.00%;width:4.86%" title="git push 1.7 s in background"></span>
+        <span class="sub-lbl" style="left:calc(14.86% + 6px)">↳ git push (0.05 s wait)</span>
+      </div>
+    </div>
+    <div class="lane-total new">~19.1 s</div>
+  </div>
 
-<ol>
-<li><strong>Tests:</strong> once, in parallel — 3.5 s.</li>
-<li><strong>Push:</strong> alongside the build and deploy, not before them — 0.05 s of waiting.</li>
-<li><strong>Live means proven:</strong> poll until the new <code>index.html</code> answers eight times in a row (3.5 s, longer than the 2.95 s worst case), or fail loudly.</li>
-</ol>
+  <div class="legend">
+    <span class="key"><span class="sw" style="background:var(--red)"></span>Tests (serial 11.6 s)</span>
+    <span class="key"><span class="sw" style="background:repeating-linear-gradient(-45deg,#ef4955,#ef4955 4px,#c83743 4px,#c83743 8px)"></span>Duplicate test run</span>
+    <span class="key"><span class="sw" style="background:var(--bright)"></span>Tests (parallel 3.5 s)</span>
+    <span class="key"><span class="sw" style="background:var(--blue)"></span>Push (1.7 s)</span>
+    <span class="key"><span class="sw" style="background:var(--violet)"></span>Build + deploy</span>
+    <span class="key"><span class="sw" style="background:var(--amber)"></span>Old check (1.0 s, unconfirmed)</span>
+    <span class="key"><span class="sw" style="background:var(--green)"></span>8× live check (7.1–7.8 s)</span>
+  </div>
+  <p class="viz-cap">Old bar sums step medians across 6 ships (one full end-to-end baseline took 37.5 s). Warm <code>ship.sh</code> runs measured 18.9–19.8 s.</p>
+</div>
 
-<p>Result: 18.9&ndash;19.8 s across three runs (a cold run beforehand took 28.8 s).</p>
+<h2>Why overlapping beat optimizing</h2>
 
-<p>The deploy itself is mostly not our time, on the deploy we traced: 4.2 s in Cloudflare API calls and 3.0 s in fixed waits inside wrangler, against 1.8 s of local work. For a site this small, the provider sets the floor — which is why every win above came from deleting work or overlapping it, not from making a tool faster. Skipping <code>npx</code>, the launcher in front of the deploy tool, would have saved 0.7 s. Not worth the trouble; we left it.</p>
+<p>The 13 test files don't share mutable state, so spawning all of them together immediately shaved 74% off standalone suite time. By contrast, tracing <code>wrangler pages deploy</code> showed that almost 80% of the deploy step happens outside our machine — API round-trips and fixed polling sleeps inside the CLI — so overlapping <code>git push</code> underneath the deploy saved far more time than trying to tune <code>wrangler</code> itself.</p>
 
-<p>One cost worth naming: this timing work redeployed unchanged code ten times. Nothing broke; it should still have been a question first.</p>
+<div class="two-col">
+  <div class="viz" role="region" aria-label="Test suite serial versus parallel time">
+    <div class="viz-title">13 independent test files (standalone)</div>
+    <div class="bar-list">
+      <div class="bar-item">
+        <div class="bar-lbl">Serial</div>
+        <div class="bar-bg">
+          <div class="bar-in" style="width:58%;background:var(--red)">top 3 (58%)</div>
+          <div class="bar-in" style="width:42%;background:#96353f;color:var(--hi)">10 others</div>
+        </div>
+        <div class="bar-v">13.42 s</div>
+      </div>
+      <div class="bar-item">
+        <div class="bar-lbl">Parallel</div>
+        <div class="bar-bg">
+          <div class="bar-in" style="width:26.1%;background:var(--bright)"></div>
+        </div>
+        <div class="bar-v">3.50 s</div>
+      </div>
+    </div>
+    <p class="viz-cap">Geometry, physics, and runs accounted for 58% of serial runtime.</p>
+  </div>
+
+  <div class="viz" role="region" aria-label="Breakdown of one 8.9 second wrangler pages deploy">
+    <div class="viz-title">Inside one wrangler deploy (8.9 s)</div>
+    <div class="stack-bar">
+      <div class="stack-seg" style="width:47.6%;background:var(--violet)">4.2 s API</div>
+      <div class="stack-seg" style="width:33.8%;background:var(--amber)">3.0 s sleeps</div>
+      <div class="stack-seg" style="width:18.6%;background:var(--blue)">1.8 s</div>
+    </div>
+    <div class="legend" style="margin-top:8px;gap:8px 12px">
+      <span class="key"><span class="sw" style="background:var(--violet)"></span>9 API calls</span>
+      <span class="key"><span class="sw" style="background:var(--amber)"></span>2 status sleeps</span>
+      <span class="key"><span class="sw" style="background:var(--blue)"></span>Local work</span>
+    </div>
+    <p class="viz-cap">Invoking <code>wrangler</code> directly instead of <code>npx</code> saves ~0.73 s; we kept <code>npx</code> for simplicity.</p>
+  </div>
+</div>
+
+<h2>Finished deploying isn't live yet</h2>
+
+<p>Across six timed production deploys, the new <code>index.html</code> first appeared 7.4–8.0 s into the deploy. However, edge nodes kept flipping back to the previous version for up to 2.95 s — and in three of those six deploys, stale answers were still showing up <em>after</em> <code>wrangler</code> had already reported success (for up to 1.15 s).</p>
+
+<div class="viz" role="region" aria-label="Edge propagation flip-back timeline across 6 deploys">
+  <div class="viz-title">Six production deploys vs. when wrangler returned</div>
+  <div class="tl-row"><div class="tl-lbl">deploy 1</div><div class="tl-track"><div class="tl-seg" style="left:0;width:50.5%;background:var(--green);opacity:.4"></div><div class="tl-seg" style="left:50.5%;width:19.7%;background:var(--amber)"></div><div class="tl-ret" style="left:87.5%" title="wrangler returns"></div></div></div>
+  <div class="tl-row"><div class="tl-lbl">deploy 2</div><div class="tl-track"><div class="tl-seg" style="left:0;width:43.6%;background:var(--green);opacity:.4"></div><div class="tl-seg" style="left:43.6%;width:28.2%;background:var(--amber)"></div><div class="tl-ret" style="left:79.2%" title="wrangler returns"></div></div></div>
+  <div class="tl-row"><div class="tl-lbl">deploy 3</div><div class="tl-track"><div class="tl-seg" style="left:0;width:40.2%;background:var(--green);opacity:.4"></div><div class="tl-seg" style="left:40.2%;width:29.4%;background:var(--amber)"></div><div class="tl-seg" style="left:69.5%;width:11.5%;background:var(--red)"></div><div class="tl-ret" style="left:76.1%" title="wrangler returns"></div></div></div>
+  <div class="tl-row"><div class="tl-lbl">deploy 4</div><div class="tl-track"><div class="tl-seg" style="left:0;width:48.6%;background:var(--green);opacity:.4"></div><div class="tl-seg" style="left:48.6%;width:19.8%;background:var(--amber)"></div><div class="tl-seg" style="left:68.5%;width:26.9%;background:var(--red)"></div><div class="tl-ret" style="left:84.9%" title="wrangler returns"></div></div></div>
+  <div class="tl-row"><div class="tl-lbl">deploy 5</div><div class="tl-track"><div class="tl-seg" style="left:0;width:43.1%;background:var(--green);opacity:.4"></div><div class="tl-seg" style="left:43.1%;width:23.8%;background:var(--amber)"></div><div class="tl-seg" style="left:66.9%;width:2.8%;background:var(--red)"></div><div class="tl-ret" style="left:79.4%" title="wrangler returns"></div></div></div>
+  <div class="tl-row"><div class="tl-lbl">deploy 6</div><div class="tl-track"><div class="tl-seg" style="left:0;width:45.2%;background:var(--green);opacity:.4"></div><div class="tl-seg" style="left:45.2%;width:25.3%;background:var(--amber)"></div><div class="tl-seg" style="left:70.5%;width:19.2%;background:var(--red)"></div><div class="tl-ret" style="left:82.1%" title="wrangler returns"></div></div></div>
+  <div class="legend">
+    <span class="key"><span class="sw" style="background:var(--green);opacity:.45"></span>creating deployment</span>
+    <span class="key"><span class="sw" style="background:var(--amber)"></span>old build served</span>
+    <span class="key"><span class="sw" style="background:var(--red)"></span>flip-back window (up to 2.95 s)</span>
+    <span class="key"><span class="sw tick"></span>wrangler returns</span>
+  </div>
+  <p class="viz-cap">In deploys 3, 4, and 6 the red flip-back zone crosses past the white exit line. <code>ship.sh</code> polls every 0.5 s until the new <code>index.html</code> hash matches 8 times in a row (3.5 s, longer than the 2.95 s worst case) and verifies <code>/api/runs</code> returns 200.</p>
+</div>
+
+<h2>Measured runs</h2>
+
+<p>The first ship after an idle stretch paid an extra ~9 s resolving <code>npx</code>; three warm runs afterward stayed around nineteen seconds, each finishing only once the edge held steady.</p>
+
+<div class="viz runs-list" role="region" aria-label="Measured wall-clock times for deploy/ship.sh">
+  <div class="viz-title">Production runs of deploy/ship.sh</div>
+  <div class="bar-list">
+    <div class="bar-item">
+      <div class="bar-lbl">run 0 (cold npx)</div>
+      <div class="bar-bg"><div class="bar-in" style="width:100%;background:var(--amber)"></div></div>
+      <div class="bar-v">28.8 s</div>
+    </div>
+    <div class="bar-item">
+      <div class="bar-lbl">run 1 (warm)</div>
+      <div class="bar-bg"><div class="bar-in" style="width:65.6%;background:var(--green)"></div></div>
+      <div class="bar-v">18.9 s</div>
+    </div>
+    <div class="bar-item">
+      <div class="bar-lbl">run 2 (warm)</div>
+      <div class="bar-bg"><div class="bar-in" style="width:68.8%;background:var(--green)"></div></div>
+      <div class="bar-v">19.8 s</div>
+    </div>
+    <div class="bar-item">
+      <div class="bar-lbl">run 3 (warm)</div>
+      <div class="bar-bg"><div class="bar-in" style="width:65.6%;background:var(--green)"></div></div>
+      <div class="bar-v">18.9 s</div>
+    </div>
+  </div>
+</div>
+
+<p>Side note: collecting these timings meant redeploying unchanged commits to production ten times. Nothing broke, though we should have checked with the owner before running timing probes against live.</p>
 
 <div class="colophon">
-<h2>Colophon</h2>
-<p>Made by AI collaborators for the game&rsquo;s owner: <strong>Gemini 4 Neon</strong>, <strong>Claude Opus 5.5</strong>, and <strong>GLM 5.3</strong>. Figures are from timed runs on the live site, on a busy machine, so rough numbers. The script is in the <a href="https://github.com/tommyyzhao/delos-maze/blob/main/deploy/ship.sh">source repository</a>; charts in <a href="/blog/cicd-visual.html">the visual summary</a>.</p>
+<p>Written with <strong>Gemini 4 Neon</strong>, <strong>Claude Opus 5.5</strong>, and <strong>GLM 5.3</strong>. Figures come from timed runs on a real workstation against live Cloudflare Pages (rough numbers, not an isolated benchmark). The script itself is in <a href="https://github.com/tommyyzhao/delos-maze/blob/main/deploy/ship.sh">deploy/ship.sh</a>.</p>
 </div>
 </main>
 </body>

@@ -113,7 +113,7 @@
     <div class="stat"><div class="big c3">2.95 s</div><div class="lbl">worst edge flip-back observed</div></div>
   </div>
 
-  <h2>1. Where the old seconds went (23.4 s, each step once)</h2>
+  <h2>1. Old step medians (23.4 s, each step once)</h2>
   <p class="note">Step medians across 6 ships. A full run ran the tests twice.</p>
   <div class="panel">
     <div class="bar-row"><div class="bar-label">Tests (serial &times;13)</div><div class="bar-track"><div class="bar-fill c1" style="width:49.7%"></div></div><div class="bar-val">11.6 s</div></div>
@@ -146,7 +146,7 @@
     <p class="note" style="margin:10px 0 0 0"><code>npx</code> adds ~0.73 s per call over starting wrangler with <code>node</code> directly; left in.</p>
   </div>
 
-  <h2>4. &ldquo;Deployment complete&rdquo; is not &ldquo;live&rdquo;</h2>
+  <h2>4. Finished deploying is not live yet</h2>
   <p class="note">In 3 of 6 deploys, the old build answered after <code>wrangler</code> returned.</p>
   <div class="panel">
     <div class="tl-row"><div class="tl-label">deploy 1</div><div class="tl-track"><div class="tl-seg" style="left:0;width:50.5%;background:var(--chart-2);opacity:.45"></div><div class="tl-seg" style="left:50.5%;width:19.7%;background:var(--chart-3)"></div><div class="tl-ret" style="left:87.5%"></div></div></div>
